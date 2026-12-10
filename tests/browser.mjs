@@ -1,0 +1,17 @@
+import { webkit, chromium, devices } from 'playwright';
+const eng = process.argv[2], URL = process.argv[3] || 'http://localhost:8770/';
+const devName = eng === 'webkit' ? 'iPhone 13' : eng === 'android' ? 'Pixel 7' : null;
+const opts = devName ? (({defaultBrowserType, ...d}) => d)(devices[devName]) : {viewport: {width: 1280, height: 860}};
+const b = await (eng === 'webkit' ? webkit : chromium).launch(); const ctx = await b.newContext(opts); const p = await ctx.newPage();
+const errs = []; p.on('pageerror', e => errs.push(e.message.slice(0, 200)));
+await p.goto(URL); await p.waitForSelector('.chip', {timeout: 20000}); await p.screenshot({path: `/tmp/r1_${eng}_0.png`});
+console.log('chips:', await p.$$eval('.chip', c => c.map(x => x.textContent)));
+const wait = async () => { await p.waitForTimeout(300); await p.waitForFunction(() => window.__busy === 0, null, {timeout: 120000}); await p.waitForTimeout(300); };
+await p.click('.chip'); await wait();
+const send = async m => { await p.fill('#in', m); await p.press('#in', 'Enter'); await wait(); };
+for (const m of process.argv.slice(4)) await send(m);
+console.log((await p.$$eval('#out > *', els => els.map(e => (e.className || 'div') + ': ' + e.innerText.replace(/\s+/g, ' ').slice(0, 140)))).join('\n'));
+await p.screenshot({path: `/tmp/r1_${eng}_1.png`, fullPage: false});
+await p.click('#foot a[data-p=why]'); await p.waitForTimeout(300); console.log('why panel:', (await p.textContent('#pbody')).slice(0, 60)); await p.click('#pclose');
+await p.click('#foot a[data-p=privacy]'); await p.waitForTimeout(800); console.log('privacy panel:', (await p.textContent('#pbody')).slice(0, 60)); await p.click('#pclose');
+console.log('errors:', errs); await b.close();

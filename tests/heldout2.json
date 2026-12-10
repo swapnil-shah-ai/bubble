@@ -1,0 +1,135 @@
+[
+{
+"q": "something cold to drink delivered to bkc",
+"exp": {
+"need": "food|grocery",
+"place": "bkc"
+}
+},
+{
+"q": "my washing machine stopped working, need someone in andheri",
+"exp": {
+"need": "homeservice",
+"place": "andheri"
+}
+},
+{
+"q": "drop me to dadar station from worli",
+"exp": {
+"need": "cab",
+"to": "dadar"
+}
+},
+{
+"q": "insulin pens ghar pe chahiye",
+"exp": {
+"need": "medicine"
+}
+},
+{
+"q": "weekend getaway near pune, a nice resort",
+"exp": {
+"need": "hotel"
+}
+},
+{
+"q": "goa jaane ka sasta flight",
+"exp": {
+"need": "flight",
+"to": "goa"
+}
+},
+{
+"q": "party ke liye 5 pizza indiranagar",
+"exp": {
+"need": "food",
+"place": "indiranagar"
+}
+},
+{
+"q": "best eye specialist in salt lake",
+"exp": {
+"need": "doctor",
+"place": "salt lake"
+}
+},
+{
+"q": "1 bhk for rent near hitech city",
+"exp": {
+"need": "rent",
+"place": "hitech city"
+}
+},
+{
+"q": "tickets for the cricket match at wankhede",
+"exp": {
+"need": "movie|sports"
+}
+},
+{
+"q": "how much emi for 50 lakh at 9 percent",
+"exp": {
+"need": "finance"
+}
+},
+{
+"q": "good momos joint in lajpat nagar",
+"exp": {
+"need": "food",
+"place": "lajpat nagar"
+}
+},
+{
+"q": "vegetables for the week, koramangala",
+"exp": {
+"need": "grocery",
+"place": "koramangala"
+}
+},
+{
+"q": "need a tutor for maths class 10",
+"exp": {
+"need": "homeservice|unclear"
+}
+},
+{
+"q": "used royal enfield in chennai",
+"exp": {
+"need": "usedcar",
+"place": "chennai"
+}
+},
+{
+"q": "is indigo 6e 345 delayed",
+"exp": {
+"need": "status"
+}
+},
+{
+"q": "mumbai se nashik bus kal subah",
+"exp": {
+"need": "bus",
+"from": "mumbai",
+"to": "nashik"
+}
+},
+{
+"q": "what's the weather like",
+"exp": {
+"kind": "links"
+}
+},
+{
+"q": "thank you bubble",
+"exp": {
+"kind": "help"
+}
+},
+{
+"q": "maa ke liye anniversary flowers in ahmedabad",
+"exp": {
+"need": "cake",
+"place": "ahmedabad"
+}
+}
+]

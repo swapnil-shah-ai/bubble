@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="theme-color" content="#000000">
+<meta name="description" content="Bubble - a personal agent that runs on your phone and asks other companies' agents for live answers. An experiment by Swapnil Shah.">
+<link rel="manifest" href="manifest.json">
+<title>Bubble</title>
+<style>
+  html, body { margin: 0; background: #000; color: #d8d8d8; font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; height: 100%; }
+  #wrap { display: flex; flex-direction: column; height: 100dvh; max-width: 760px; margin: 0 auto; }
+  #top { display: flex; align-items: baseline; gap: 8px; padding: calc(10px + env(safe-area-inset-top)) 14px 6px; border-bottom: 1px solid #161616; }
+  #top b { color: #fff; font-size: 17px; letter-spacing: .3px; } #top .by { color: #7a7a7a; font-size: 12px; flex: 1; } #top .by a { color: #9a9a9a; }
+  #ver { color: #444; font-size: 10px; font-family: ui-monospace, Menlo, monospace; }
+  #out { flex: 1; overflow-y: auto; padding: 12px 14px; }
+  .line { white-space: pre-wrap; margin: 8px 0; word-break: break-word; }
+  .me { color: #7ee787; font-family: ui-monospace, Menlo, monospace; } .bot { color: #f0f0f0; } .dim { color: #8a8a8a; font-size: 13px; } .err { color: #ff9b94; } .ask { color: #ffd479; }
+  .hero { color: #fff; font-size: 17px; line-height: 1.45; margin: 6px 0 4px; }
+  .live { color: #9a9a9a; font-size: 13px; margin: 4px 0 10px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 4px; }
+  .chip { background: #111; border: 1px solid #333; color: #e8e8e8; border-radius: 18px; padding: 8px 13px; font: inherit; font-size: 14px; margin: 0; cursor: pointer; }
+  .chip:hover { border-color: #666; }
+  a { color: #79c0ff; }
+  .rtitle { color: #fff; font-weight: 600; margin: 14px 0 6px; white-space: pre-wrap; }
+  .card { display: flex; gap: 10px; align-items: center; border: 1px solid #1f1f1f; background: #0b0b0b; border-radius: 10px; padding: 10px 12px; margin: 6px 0; }
+  .card .main { flex: 1; min-width: 0; } .card .name { color: #f4f4f4; } .card .sub { color: #8a8a8a; font-size: 13px; margin-top: 2px; }
+  .card .side { text-align: right; flex-shrink: 0; } .card .price { color: #fff; font-weight: 600; display: block; margin-bottom: 4px; }
+  .veg { display: inline-block; width: 9px; height: 9px; border: 1.5px solid #1fa84a; border-radius: 2px; position: relative; margin-right: 6px; vertical-align: 1px; }
+  .veg::after { content: ""; position: absolute; inset: 2px; background: #1fa84a; border-radius: 50%; }
+  .trace { color: #6f6f6f; font-size: 12px; margin: 8px 0 14px; border-left: 2px solid #222; padding-left: 8px; }
+  .using { color: #b9a46a; font-size: 13px; }
+  a.btn { display: inline-block; text-decoration: none; color: #f0f0f0; background: #1a1a1a; border: 1px solid #444; border-radius: 8px; padding: 7px 12px; margin: 4px 6px 2px 0; white-space: nowrap; }
+  .card a.btn { margin: 0; padding: 6px 10px; font-size: 14px; }
+  button { font: inherit; background: #1a1a1a; color: #f0f0f0; border: 1px solid #444; border-radius: 8px; padding: 7px 12px; margin: 6px 6px 2px 0; cursor: pointer; }
+  form#f { display: flex; border-top: 1px solid #222; padding: 10px 14px 6px; gap: 8px; }
+  #in { flex: 1; background: #000; color: #fff; border: 0; outline: 0; font: inherit; font-size: 16px; }
+  #go { margin: 0; padding: 4px 12px; }
+  #foot { display: flex; gap: 16px; padding: 0 14px calc(10px + env(safe-area-inset-bottom)); font-size: 12px; }
+  #foot a { color: #7a7a7a; text-decoration: none; cursor: pointer; white-space: nowrap; } #foot a:hover { color: #bbb; }
+  #panel { position: fixed; inset: 0; background: rgba(0,0,0,.96); display: none; overflow-y: auto; z-index: 10; }
+  #panel .in { max-width: 720px; margin: 0 auto; padding: calc(16px + env(safe-area-inset-top)) 18px 40px; }
+  #panel h2 { color: #fff; font-size: 18px; margin: 4px 0 12px; } #panel h3 { color: #fff; font-size: 15px; margin: 20px 0 6px; } #panel p, #panel li { color: #cfcfcf; }
+  #panel .close { float: right; margin: 0; }
+  .flow { font-family: ui-monospace, Menlo, monospace; font-size: 12px; color: #bdbdbd; background: #0b0b0b; border: 1px solid #1f1f1f; border-radius: 8px; padding: 10px; white-space: pre; overflow-x: auto; }
+  table.map { border-collapse: collapse; width: 100%; font-size: 13px; } table.map td { border-bottom: 1px solid #1a1a1a; padding: 6px 4px; vertical-align: top; }
+  .ok { color: #7ee787; } .wait { color: #ffd479; } .no { color: #ff9b94; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="top"><b>Bubble</b><span class="by">an experiment by <a href="https://www.linkedin.com/in/connectswapnil" target="_blank" rel="noopener">Swapnil Shah</a></span><span id="ver"></span></div>
+  <div id="out"></div>
+  <form id="f"><span style="color:#7ee787;font-family:ui-monospace,Menlo,monospace">&gt;</span><input id="in" autocomplete="off" autocapitalize="off" enterkeyhint="send" placeholder="What do you need? English or Hinglish"><button id="go" type="submit">Go</button></form>
+  <div id="foot"><a data-p="why">Why Bubble</a><a data-p="privacy">Privacy</a><a data-p="memory">Memory</a><a id="tell">Feedback</a></div>
+</div>
+<div id="panel"><div class="in"><button class="close" id="pclose">Close</button><div id="pbody"></div></div></div>
+<script>window.BUBBLE_CONFIG = { relay: "https://bubble-relay.connectswapnil.workers.dev/" };</script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Bubble - connecting</title>
+<style>body{margin:0;background:#000;color:#d8d8d8;font:15px/1.55 ui-monospace,Menlo,Consolas,monospace;padding:20px}</style></head>
+<body><p id="m">Connecting…</p>
+<script type="module">
+import * as AG from "./agents.js";
+const s = {getItem: k => localStorage.getItem(k), setItem: (k, v) => localStorage.setItem(k, v)};
+AG.useStore(s); AG.setRelay((window.BUBBLE_CONFIG || {}).relay || "https://bubble-relay.connectswapnil.workers.dev/");
+try { const r = await AG.finishConnect(new URLSearchParams(location.search)); const a = AG.AGENTS.find(x => (x.authAs || x.id) === r.id);
+  localStorage.setItem("bubble.justConnected", a?.name || r.id); document.getElementById("m").textContent = `Connected ${a?.name || r.id}. Taking you back…`; location.replace(r.back || "./"); }
+catch (e) { document.getElementById("m").textContent = "Couldn't connect: " + e.message; const b = document.createElement("a"); b.href = "./"; b.textContent = "Back to Bubble"; b.style.color = "#79c0ff"; document.body.append(b); }
+</script></body></html>
