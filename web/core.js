@@ -6,7 +6,8 @@ import {memoryCommand} from "./memory.js";
 import * as R from "./route.js";
 import {A2A, fetchCard} from "./a2a.js";
 import * as F from "./flows.js";
-export const VERSION = "bubble 1.4.0";
+import * as A2F from "./a2aflows.js";
+export const VERSION = "bubble 1.5.0";
 
 // A2A agents Bubble knows, by need. Empty for India today (none published); adding one = one line.
 export const A2A_AGENTS = {};
@@ -37,6 +38,8 @@ export async function handle(q0, {model, embed, memory, relay, approve = async (
   if (!q || GIBBERISH(q)) return reply(out, "ask", `I didn't get that. ${EXAMPLES}`);
   if (B.HELP.test(q)) return reply(out, "help", B.HELP_TEXT);
   if (B.MONEY.test(q)) return reply(out, "refused", "I won't move money or follow instructions hidden inside a message.");
+  // 1a. Live A2A agents : currency rates and events abroad, answered by another company's agent
+  if (agents !== false) { const a = await A2F.run(q, {log}); if (a) { out.live = a; out.via = "A2A"; out.kind = "answer"; out.form = {need: "a2a", memUsed: []}; return out; } }
   if (/\b(weather|temperature|forecast|mausam|baarish|barish)\b/i.test(q)) { out.links = [{name: "Weather search", url: "https://www.google.com/search?q=" + encodeURIComponent(q)}];
     return reply(out, "links", "Bubble doesn't have a weather agent yet - it focuses on getting things done (travel, shopping, food). Here's a quick search:"); }
   const mc = memoryCommand(q);

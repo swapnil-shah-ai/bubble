@@ -1,6 +1,6 @@
 // A2A client (agent-to-agent): find an agent by its card, hand it a task, handle its questions.
 // Bubble is only a client: it talks to other companies' agents; it does not need to be one.
-export async function fetchCard(origin, fetcher = fetch) {
+export async function fetchCard(origin, fetcher = (u, o) => fetch(u, o)) {
   for (const p of ["/.well-known/agent-card.json", "/.well-known/agent.json"]) {
     try { const r = await fetcher(origin.replace(/\/$/, "") + p, {headers: {accept: "application/json"}});
       if (r.ok) { const c = await r.json(); if (c && (c.url || c.supportedInterfaces) && c.name) return c; } } catch {}
@@ -11,7 +11,7 @@ const endpoint = c => c.url || c.supportedInterfaces?.find(i => /jsonrpc/i.test(
 const textOf = parts => (parts || []).map(p => p.text ?? (p.kind === "data" || p.data ? JSON.stringify(p.data) : "")).filter(Boolean).join("\n");
 
 export class A2A {
-  constructor(card, fetcher = fetch) { this.card = card; this.url = endpoint(card); this.fetch = fetcher; this.taskId = null; this.contextId = null; }
+  constructor(card, fetcher = (u, o) => fetch(u, o)) { this.card = card; this.url = endpoint(card); this.fetch = fetcher; this.taskId = null; this.contextId = null; }
   needsSignIn() { return !!(this.card.security?.length || Object.keys(this.card.securitySchemes || {}).length); }
   async rpc(method, params) {
     const r = await this.fetch(this.url, {method: "POST", headers: {"content-type": "application/json", accept: "application/json"},

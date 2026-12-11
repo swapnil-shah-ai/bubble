@@ -108,7 +108,7 @@ Open standards do not mean open doors. Of the Indian vertical agents Bubble foun
 | Zomato (MCP) | Personal use only, third-party apps not permitted | Nothing yet | Wrote 10 Dec 2026 asking to be considered despite the rule |
 | Uber, Ola, Rapido, IRCTC | No public agent | Bubble opens their app with the trip filled in | Not applicable |
 
-No Indian consumer company publishes an A2A agent card yet. Bubble's A2A client is built and passes a test against a stand-in agent, so the first company to publish one can be added as a single line.
+No Indian consumer company publishes an A2A agent card yet, so Bubble's first live A2A agents are global : AllRatesToday answers currency questions ("100 dollar in rupees") and What's Up In answers events in 75 cities abroad ("events in Dubai this weekend"). Bubble hands each one the goal in plain words and the agent decides how to answer.
 
 ## The evidence : tests and numbers
 
@@ -162,6 +162,7 @@ Bubble is a set of small parts with one job each, so that each can be tested and
 | `agents.js` | The list of vertical agents and the one-time login flow (OAuth) for those that need it |
 | `bubble.js` | The MCP client and the guards against money moves and hidden instructions |
 | `a2a.js` | The A2A client for handing a task to another company's agent |
+| `a2aflows.js` | The live A2A flows : currency through AllRatesToday and events abroad through What's Up In |
 | `index.json` | Bubble's own index of 12,263 open MCP servers |
 | `site.js`, `_headers` | Serves the site and the model file from Bubble's own address, with the security headers iPhone Safari needs |
 | `privacy.html` | The privacy notice under India's DPDP Act |

@@ -6,7 +6,7 @@ const MODELS = {
   "gemma4-e4b.gguf": "https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/main/gemma-4-E4B-it-Q4_K_M.gguf",
 };
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const url = new URL(req.url);
     if (url.pathname.startsWith("/m/")) {
       const src = MODELS[url.pathname.slice(3)];
@@ -17,6 +17,14 @@ export default {
       for (const k of ["content-type", "content-length", "content-range", "accept-ranges", "etag", "last-modified"]) { const v = r.headers.get(k); if (v) out.set(k, v); }
       out.set("cross-origin-resource-policy", "same-origin"); out.set("cache-control", "public, max-age=2592000");
       return new Response(r.body, {status: r.status, headers: out});
+    }
+    if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {
+      // Private open counter : date and total only, nothing about the visitor.
+      if (env.OPENS) ctx.waitUntil((async () => { try {
+        const k = "opens:" + new Date().toISOString().slice(0, 10);
+        const n = parseInt(await env.OPENS.get(k) || "0", 10) + 1;
+        await env.OPENS.put(k, String(n));
+      } catch (e) {} })());
     }
     return env.ASSETS.fetch(req);
   }

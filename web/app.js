@@ -51,7 +51,8 @@ function card(it) {
   c.append(main, side); return c;
 }
 function trace(r, L, ms) {
-  const bits = [`understood on this device in ${Math.max(1, r.msUnderstand || 0)} ms`, `asked ${L.by}'s agent`];
+  const bits = L.a2a ? ["understood on this device", `handed "${L.sent}" to ${L.by.replace(" (A2A)", "")}'s agent over A2A`, `it chose how to answer`]
+    : [`understood on this device in ${Math.max(1, r.msUnderstand || 0)} ms`, `asked ${L.by}'s agent`];
   if (L.stats?.checked) bits.push(`${L.stats.checked} options checked${L.stats.removed ? `, ${L.stats.removed} junk listings removed` : ""}`);
   bits.push(`answer in ${(ms / 1000).toFixed(1)} s`, "nothing stored on Bubble's servers");
   say("How Bubble did this: " + bits.join(" · "), "trace");
