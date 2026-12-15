@@ -226,13 +226,15 @@ async function rent(f, q, opts) {
   if (!list.length) return {by: "Square Yards", text: `Square Yards has no ${a.unit || "rental"} listings in ${area}${a.max ? " under " + rupee(a.max) : ""} right now. Try a nearby area or a higher budget.`, items: [], ask: true};
   const usual = {}; for (const p of tr?.data?.location_prices || []) if (p.building_type === "residential" && p.property_type === "apartment" && p.unit_type) usual[p.unit_type] = p.price;
   let flagged = 0;
-  const items = list.sort((x, y) => x.sale_rent_value - y.sale_rent_value).slice(0, 6).map(x => {
-    const flag = fairFlag(x.sale_rent_value, usual[x.unittype]); if (flag) flagged++;
+  const top6 = list.sort((x, y) => x.sale_rent_value - y.sale_rent_value).slice(0, 6), allLow = top6.length > 1 && top6.every(x => fairFlag(x.sale_rent_value, usual[x.unittype]));
+  const items = top6.map(x => {
+    const flag = allLow ? "" : fairFlag(x.sale_rent_value, usual[x.unittype]); if (flag) flagged++;
     return {text: `${[x.unittype, x.propertytype === "Pg" ? "PG" : (x.propertytype || "").toLowerCase()].filter(v => v && v !== "null").join(" ")}${x.projectname ? " · " + x.projectname : ""} · ${x.sublocalityname} · ${x.atreainsqft_value} sq ft · ${(x.furnishingstatus || "").toLowerCase()}${flag ? " · ⚠ " + flag : ""}`,
       price: rupee(x.sale_rent_value) + "/mo", act: {label: "View", url: x.property_url}}; });
-  const u = a.unit && usual[a.unit] ? ` The usual rent for a ${a.unit} in ${area} is about ${rupee(usual[a.unit])}.` : "";
+  const u = a.unit && usual[a.unit] ? ` The usual rent for a ${a.unit} in ${area} is about ${rupee(Math.round(usual[a.unit] / 1000) * 1000)}.` : "";
   return {kind: "property", stats: {checked: list.length}, by: "Square Yards", title: `${a.pg ? "PGs" : a.unit || "Homes"} for rent in ${whole ? c : area + ", " + c}${a.max ? " under " + rupee(a.max) : ""} - live from Square Yards`, items,
-    note: `Cheapest first.${u}${flagged ? " Listings far below the usual rent are marked - that's how most rental scams start." : ""} View opens the listing on Square Yards.`};
+    text: allLow ? `⚠ Every ${a.unit || "home"} here${a.max ? " under " + rupee(a.max) : ""} is less than half the usual rent${a.unit && usual[a.unit] ? ` (about ${rupee(Math.round(usual[a.unit] / 1000) * 1000)} for a ${a.unit} in ${area})` : ""}. Real ones at this price are rare - see the flat before paying anything.` : "",
+    note: allLow ? "Cheapest first. View opens the listing on Square Yards." : `Cheapest first.${u}${flagged ? " Listings far below the usual rent are marked - that's how most rental scams start." : ""} View opens the listing on Square Yards.`};
 }
 // ---- property: buy (resale), new and under-construction projects, one project's RERA check, stamp duty
 const CR = q => { const m = q.toLowerCase().match(/(\d+(?:\.\d+)?)\s*(cr|crore|crores|l|lac|lakh|lakhs)\b/); return m ? Math.round(+m[1] * (/^c/.test(m[2]) ? 1e7 : 1e5)) : null; };
