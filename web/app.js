@@ -5,6 +5,7 @@ import * as CL from "./classify.js";
 import { Memory } from "./memory.js";
 import * as AG from "./agents.js";
 import * as F from "./flows.js";
+import * as FD from "./finder.js";
 
 const CFG = Object.assign({relay: ""}, window.BUBBLE_CONFIG || {});
 const WASM = {default: "./vendor/wllama/wasm/wllama.wasm"};
@@ -136,10 +137,76 @@ async function handle(q) {
       onQuick: o => { if (my !== current) return; status.remove(); say(o.text, "bot"); linkButtons(o.links); shown = true; }});
     status.remove();
     if (r.live && r.kind !== "connect") { showLive(r, performance.now() - t0); if (r.live.items?.length) offerDownload(); return; }
-    if (!shown) { say(r.text || "", r.kind === "refused" ? "err" : "bot"); if (r.links?.length) linkButtons(r.links); }
-    if (r.kind === "help" || /couldn't tell|didn't get/i.test(r.text || "")) chips(out);
+    const unclear = /couldn't tell|didn't get/i.test(r.text || ""), canOffer = r.kind !== "refused" && r.kind !== "help" && !/^(memory|forget|remember)/i.test(q);
+    if (!shown && !(unclear && canOffer)) { say(r.text || "", r.kind === "refused" ? "err" : "bot"); if (r.links?.length) linkButtons(r.links); }
+    const offered = canOffer ? await offerAgents(q, r.form || {}, r.kind === "links" && !["finance", "status"].includes(r.form?.need)) : false;
+    if (!offered && unclear && canOffer && !shown) say(r.text || "", "bot");
+    if (!offered && (r.kind === "help" || unclear)) chips(out);
   } catch (e) { status.remove(); say(friendly(e), "err"); }
   finally { window.__busy--; release(); }
+}
+
+// ---- any open agent: when Bubble has no built-in way, offer the open Indian agents that match, and run one through its own form
+const nice = n => n.replace(/^(mcp|server|api)$/i, "").replace(/[-_]+/g, " ").replace(/\b\w/g, c => c.toUpperCase()).trim();
+const host = u => new URL(u).host.replace(/^(www|mcp|api)\./, "");
+async function offerAgents(q, form, strict) {   // strict: Bubble already gave app links, so only add agents that match clearly
+  if (q.length < 3) return false;
+  try { await FD.load(); } catch { return false; }
+  let qvec = null; if (ears) try { qvec = (await ears.createEmbedding({input: FD.QUERY_PREFIX + q})).data[0].embedding; } catch {}
+  const found = FD.suggest(q, strict ? {qvec, floor: 0.38, min: 9} : {qvec}); if (!found.length) return false;
+  say("No built-in way for this yet. These open agents might help - Bubble runs them through their own form:", "dim");
+  for (const x of found) {
+    const c = el("div", "card fcard"), main = el("div", "main"), side = el("div", "side");
+    main.append(el("div", "name", nice(x.n) || host(x.u)), el("div", "sub", x.d), el("div", "why", host(x.u)));
+    button(side, "Try", () => { c.querySelector("button").disabled = true; tryAgent(x, q, form, c); });
+    c.append(main, side); out.appendChild(c);
+  }
+  scroll(); return true;
+}
+async function tryAgent(x, q, form, after) {
+  const st = say(`Opening ${nice(x.n) || host(x.u)}'s agent…`, "dim"), ag = FD.agentFor(x);
+  try { await ag.open(); } catch (e) { st.textContent = `${host(x.u)}'s agent didn't answer just now (${e.message.slice(0, 80)}).`; return; }
+  const tools = FD.rankTools(ag.list || [], q);
+  if (!tools.length) { st.textContent = `${host(x.u)}'s agent only offers actions (booking, paying, sending). Bubble doesn't run those for you from an unknown agent.`; return; }
+  st.remove();
+  const box = el("div", "fform"); after.after(box);
+  const sel = el("select"); tools.slice(0, 8).forEach((t, i) => { const o = el("option", "", `${t.name.replace(/_/g, " ")}${t.description ? " - " + t.description.slice(0, 70) : ""}`); o.value = i; sel.appendChild(o); });
+  const fields = el("div");
+  box.append(el("div", "tname", `${nice(x.n) || host(x.u)} can do this:`), sel, fields);
+  const draw = () => {
+    fields.innerHTML = ""; const t = tools[+sel.value], props = t.inputSchema?.properties || {}, req = new Set(t.inputSchema?.required || []), pre = FD.prefill(t.inputSchema, q, form);
+    const keys = Object.keys(props).sort((a, b) => req.has(b) - req.has(a)).slice(0, 8);
+    const llKeys = keys.filter(k => /^(lat|latitude|lon|lng|long|longitude)$/i.test(k));
+    if (llKeys.length === 2 && pre[llKeys[0]] == null) {   // ask for a city, not coordinates
+      const cs = el("select"); cs.appendChild(el("option", "", "Pick your city"));
+      Object.keys(FD.CITY_LL).filter(c => !["new delhi", "gurgaon", "bangalore"].includes(c)).forEach(c => { const o = el("option", "", c.replace(/\b\w/g, z => z.toUpperCase())); o.value = c; cs.appendChild(o); });
+      cs.onchange = () => { const ll = FD.CITY_LL[cs.value]; if (!ll) return; for (const k of llKeys) fields.querySelector(`[data-k="${k}"]`).value = /^lat/i.test(k) ? ll[0] : ll[1]; };
+      fields.append(el("label", "", "Your city"), cs);
+    }
+    for (const k of keys) {
+      const p = props[k], lab = el("label", "", `${k.replace(/_/g, " ")}${req.has(k) ? " *" : ""}${p.description ? " - " + p.description.slice(0, 90) : ""}`), en = p.enum || (p.anyOf || []).find(z => z.enum)?.enum;
+      let inp; if (en) { inp = el("select"); if (!req.has(k)) { const o0 = el("option", "", "Any"); o0.value = ""; inp.appendChild(o0); } en.forEach(v => { const o = el("option", "", String(v)); o.value = v; inp.appendChild(o); }); }
+      else { inp = el("input"); const ty = p.type || (p.anyOf || []).map(z => z.type).find(z => z && z !== "null"); inp.type = ty === "number" || ty === "integer" ? "number" : ty === "boolean" ? "checkbox" : "text"; inp.placeholder = String(p.default ?? p.examples?.[0] ?? ""); }
+      if (pre[k] != null) { if (inp.type === "checkbox") inp.checked = !!pre[k]; else inp.value = pre[k]; }
+      inp.dataset.k = k; inp.dataset.t = (p.type || (p.anyOf || []).map(z => z.type).find(z => z && z !== "null") || "string"); fields.append(lab, inp);
+    }
+  };
+  sel.onchange = draw; draw();
+  const row = el("div", "row"); box.append(row);
+  button(row, "Run", async () => {
+    const t = tools[+sel.value], args = {};
+    for (const i of fields.querySelectorAll("input,select")) { const v = i.type === "checkbox" ? i.checked : i.value.trim(); if (v === "" || v == null) continue;
+      args[i.dataset.k] = i.dataset.t === "number" || i.dataset.t === "integer" ? Number(v) : i.dataset.t === "boolean" ? !!v : i.dataset.t === "array" ? String(v).split(",").map(s => s.trim()) : v; }
+    const missing = (t.inputSchema?.required || []).filter(k => args[k] == null); if (missing.length) { say(`Fill in: ${missing.join(", ")}`, "err"); return; }
+    const w = say(`Asking ${host(x.u)}'s agent…`, "dim"), t0 = performance.now();
+    try { const raw = await ag.m.call(t.name, args); w.remove();
+      if (/^ERROR:/.test(raw)) { say(`${host(x.u)} said: ${raw.slice(7, 300)}`, "err"); return; }
+      const res = FD.shape(raw); for (const it of res.items) out.appendChild(card(it)); if (res.text) say(res.text, res.items.length ? "dim" : "bot");
+      say(`How Bubble did this: understood on this device · matched ${host(x.u)}'s open agent from ${(await FD.load()).length} Indian agents · ran its own tool "${t.name}" · answer in ${((performance.now() - t0) / 1000).toFixed(1)} s · nothing stored on Bubble's servers`, "trace");
+      scroll();
+    } catch (e) { w.textContent = `${host(x.u)}'s agent didn't answer (${e.message.slice(0, 80)}).`; }
+  });
+  scroll();
 }
 function askApproval(a) {
   return new Promise(res => {
@@ -198,7 +265,7 @@ async function boot() {
   $("#ver").textContent = C.VERSION.replace("bubble ", "v");
   const intro = el("div");
   intro.append(el("div", "hero", "Your personal agent. Ask for what you need - Bubble asks the companies' own agents and brings back live answers."),
-               el("div", "live", "Live today: flights, trains and buses, product prices, restaurant dishes, flats to rent or buy, and new projects with their RERA check (India-focused). Runs on your device - nothing stored on a server. Try one:"));
+               el("div", "live", "Live today: flights, trains and buses, product prices, restaurant dishes, flats to rent or buy, and new projects with their RERA check. For anything else, Bubble finds an open Indian agent that can answer. Runs on your device - nothing stored on a server. Try one:"));
   out.appendChild(intro);
   const jc = store.getItem("bubble.justConnected"); if (jc) { store.setItem("bubble.justConnected", ""); say(`${jc} connected.`, "bot"); }
   const crashed = pref.get("bubble.loading");

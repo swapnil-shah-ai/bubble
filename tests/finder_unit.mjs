@@ -1,0 +1,21 @@
+// Unit tests for the any-agent fallback: matching, read-only filter, prefill, result shaping.
+import fs from "fs"; import * as FD from "./finder.js";
+await FD.useList(JSON.parse(fs.readFileSync("./finder.json")));
+let ok = 0, n = 0; const t = (name, cond) => { n++; if (cond) ok++; else console.log("FAIL", name); };
+const top = q => (FD.suggest(q)[0] || {}).u || "";
+t("ipo -> ipo radar", /ipogmpradar/.test(top("ipo gmp today")));
+t("insurance -> IndiaInsurances", /indiainsurances/.test(top("health insurance waiting period for diabetes")));
+t("panchang -> a panchang agent", /panchang|kaalshodh|astro/.test(top("panchang today")));
+t("hello -> nothing", FD.suggest("hello").length === 0);
+t("capital of france -> nothing", FD.suggest("what is the capital of france").length === 0);
+t("gibberish -> nothing", FD.suggest("asdfgh qwerty").length === 0);
+t("read-only hides actions", FD.rankTools([{name: "book_table"}, {name: "search_restaurants"}, {name: "create_order"}, {name: "pay_now"}], "x").map(x => x.name).join() === "search_restaurants");
+const s = {properties: {query: {type: "string"}, city: {type: "string"}, latitude: {type: "number"}, longitude: {type: "number"}, limit: {type: "integer"}, max_price: {type: "number"}}};
+const pf = FD.prefill(s, "gold rate in pune under 50k", {place: "pune"});
+t("prefill query", pf.query === "gold rate in pune under 50k"); t("prefill city", pf.city === "pune"); t("prefill lat", Math.abs(pf.latitude - 18.52) < 0.01);
+t("prefill limit", pf.limit === 6); t("prefill amount", pf.max_price === 50000);
+t("old item not reused", FD.prefill(s, "pincode of andheri west", {item: "health insurance"}).query === "pincode of andheri west");
+const sh = FD.shape(JSON.stringify({data: {results: [{name: "A", price: 100, url: "https://x.in/a", city: "Pune"}, {name: "B", price: 200}]}}));
+t("shape cards", sh.items.length === 2 && sh.items[0].price === "₹100" && sh.items[0].act.url === "https://x.in/a");
+t("shape text", FD.shape("plain answer").text === "plain answer");
+console.log(`finder ${ok} / ${n}`);

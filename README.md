@@ -93,7 +93,7 @@ One honest limit : the companies' agents still rank the results they return. The
 
 ## Which vertical agents let Bubble in
 
-Open standards do not mean open doors. A December 2026 sweep of the registry, the directories and Indian company announcements found 38 Indian vertical agents. 14 answer anyone, 20 accept a user's own login, and 4 admit only apps they have approved. Bubble has working code for 7 of them today; the rest are listed in `agents.js` with what they do.
+Open standards do not mean open doors. A December 2026 sweep of the registry, the directories and Indian company announcements found 38 Indian vertical agents. 14 answer anyone, 20 accept a user's own login, and 4 admit only apps they have approved. Bubble has hand-built code for 7 of them. For everything else, a fallback offers the open Indian agents whose descriptions match the request and runs one through its own input form, with read-only tools only: nothing that books, pays or sends.
 
 | Vertical agent | Access for outside agents | What Bubble gets today | Asked |
 | --- | --- | --- | --- |
@@ -167,6 +167,7 @@ Bubble is a set of small parts with one job each, so that each can be tested and
 | `a2a.js` | The A2A client for handing a task to another company's agent |
 | `a2aflows.js` | The live A2A flows : currency through AllRatesToday and events abroad through What's Up In |
 | `index.json` | Bubble's own index of 33,915 open MCP servers (re-checked 15 Dec 2026) |
+| `finder.js`, `finder.json` | The any-agent fallback : 222 open Indian agents with their descriptions, tool names and on-device model vectors. When Bubble has no built-in way, it matches the request by meaning (or by words if the model isn't downloaded), offers up to 3 agents, and runs one through that agent's own input form. Read-only tools only |
 | `a2a_index.json` | 1,866 public A2A agents with their agent card addresses |
 | `site.js`, `_headers` | Serves the site and the model file from Bubble's own address, with the security headers iPhone Safari needs |
 | `privacy.html` | The privacy notice under India's DPDP Act |

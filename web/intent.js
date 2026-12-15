@@ -120,11 +120,15 @@ export function crossCheck(q, m, code) {
 // Fill from conversation and memory; resolve dates. Pure code.
 const MODS = new Set("veg jain non spicy cheap sasta large small medium ac sleeper seater half full night raat morning subah evening shaam wali wala wale volvo non-ac only extra less more".split(" "));
 const isMod = it => !!it && it.trim().split(/\s+/).every(w => MODS.has(w));
+// A follow-up only adds details (a place, a time, "veg"). "ipo gmp today" has a time word but asks something new.
+const DETAIL = new Set("aaj aj today kal tomorrow tonight raat abhi now jaldi night morning evening subah shaam weekend this next please pls and the a in at near for of to se ke ki ka me mein pe par wala wali wale".split(" "));
+function onlyDetails(q) { const pl = new Set(IN.findPlaces(q).places.flatMap(p => String(p.name || p).toLowerCase().split(/\s+/)).concat(placeSpans(q).flatMap(x => x.split(/\s+/))));
+  return (q.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []).every(w => DETAIL.has(w) || MODS.has(w) || pl.has(w) || /^\d+$/.test(w)); }
 function finish(q, f, prev, memory) {
   const t = q.toLowerCase().trim();
   const codeFollow = !!prev && (/check again|try again|^again$|retry|phir se|dobara|fir se|wrote precisely|i said|maine bola/.test(t) ||
     /^(i |main |mujhe )?(need|want|chahiye)?\s*(near|at|in|around|ke paas|paas|from)\b/.test(t) ||
-    (f.need === "unclear" && t.split(/\s+/).length <= 4 && (IN.findPlaces(q).places.length > 0 || placeSpans(q).length > 0 || /\b(aaj|aj|today|kal|tomorrow|tonight|raat|abhi|now|veg|sleeper|ac|cheap|sasta|jaldi|night|morning|evening)\b/.test(t))) ||
+    (f.need === "unclear" && t.split(/\s+/).length <= 4 && onlyDetails(q) && (IN.findPlaces(q).places.length > 0 || placeSpans(q).length > 0 || /\b(aaj|aj|today|kal|tomorrow|tonight|raat|abhi|now|veg|sleeper|ac|cheap|sasta|jaldi|night|morning|evening)\b/.test(t))) ||
     (prev?.form && f.need === prev.form.need && t.split(/\s+/).length <= 4 && !IN.findPlaces(q).places.length && (!f.item || f.item === prev.form.item || isMod(f.item))));
   f.followup = !!prev && (codeFollow || (f.followup && f.need === "unclear"));
   const placeLed = /^(i |main |mujhe )?(need|want|chahiye)?\s*(near|at|in|around|ke paas|paas|from)\b/.test(t);
