@@ -4,7 +4,7 @@ import * as IN from "./india.js";
 import * as CL from "./classify.js";
 
 export const NEEDS = [...Object.keys(IN.NEEDS), "unclear"];
-const LOCAL = new Set(["food", "cake", "grocery", "medicine", "doctor", "homeservice", "sports", "rent", "usedcar", "hotel"]);
+const LOCAL = new Set(["food", "cake", "grocery", "medicine", "doctor", "homeservice", "sports", "rent", "property", "usedcar", "hotel"]);
 const HI_ITEM = {doodh: "milk", dudh: "milk", anda: "eggs", ande: "eggs", sabzi: "vegetables", sabji: "vegetables", chawal: "rice", buryani: "biryani", biriyani: "biryani", briyani: "biryani"};
 
 // Spans people use for places that are not in any list: "from borivali mcd", "near inorbit mall", "to goregaon sports club"

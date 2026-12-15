@@ -142,8 +142,8 @@ export async function addToCart(act, qty = 1) {
   return {agent: a, cart: r, total: total != null ? rupee(total > 50000 ? total / 100 : total) : ""};
 }
 
-export const handles = f => (["bus", "flight", "train"].includes(f.need) && !!(f.to || f.place)) || ["food", "shopping"].includes(f.need);
-const byId = id => forNeed(id === "indiarestros" ? "dishes" : id === "yaanmitra" ? "train" : "shopping").find(a => a.id === id);
+export const handles = f => (["bus", "flight", "train"].includes(f.need) && !!(f.to || f.place)) || ["food", "shopping", "rent", "property"].includes(f.need);
+const byId = id => forNeed(id === "indiarestros" ? "dishes" : id === "yaanmitra" ? "train" : id === "squareyards" ? "rent" : "shopping").find(a => a.id === id);
 const hm = iso => (iso || "").slice(11, 16);
 const dur = m => m ? `${Math.floor(m / 60)}h${m % 60 ? " " + (m % 60) + "m" : ""}` : "";
 
@@ -201,6 +201,124 @@ async function shop(f, q, opts) {
   const items = good.sort((a, b) => a.price - b.price).slice(0, 6).map(p => ({text: `${p.title} · ${p.store.replace(/\.(com|in)$/, "")}${p.discountPercent ? ` · ${p.discountPercent}% off MRP` : ""}${p.lowestPrice && p.lowestPrice < p.price ? ` · lowest seen ${rupee(p.lowestPrice)}` : ""}`, price: rupee(p.price), act: {label: "Buy", url: p.productUrl}}));
   return {stats: {checked: r.total || list.length, removed: list.length - good.length}, by: "CheapestInIndia", title: `${want} - live prices across Indian stores (CheapestInIndia)`, items, note: (over ? over + " " : "") + (r.total ? `Sorted by relevance from ${r.total} listings. Tap Buy to open the store with this product.` : "")};
 }
+
+// rentals from Square Yards (open MCP, no login), each checked against the area's usual rent for that size
+export function rentAsk(q, place) {
+  const t = q.toLowerCase(), bhk = (t.match(/\b(\d(?:\.5)?)\s*-?\s*bhk\b/) || [])[1], rk = /\b1\s*rk\b/.test(t);
+  const amt = t.match(/(?:under|below|upto|up to|max|within|ke andar|tak|budget)?\s*₹?\s*(\d+(?:\.\d+)?)\s*(k|l|lakh|lac|lakhs)\b/) || t.match(/(?:under|below|upto|up to|max|within|budget)\s*₹?\s*(\d{4,6})\b/);
+  const max = amt ? Math.round(+amt[1] * (/^l/.test(amt[2] || "") ? 100000 : amt[2] === "k" ? 1000 : 1)) : null;
+  const pl = (place || "").toLowerCase(), side = pl && (t.match(new RegExp("\\b" + pl + "\\s+(west|east|north|south)\\b")) || [])[1];
+  const furn = /semi.?furnished/.test(t) ? "Semi-Furnished" : /unfurnished/.test(t) ? "Unfurnished" : /furnished/.test(t) ? "Furnished" : null;
+  return {unit: bhk ? bhk + " BHK" : rk ? null : null, max, area: pl ? (side ? `${pl} ${side}` : pl) : "", furn, pg: /\b(pg|paying guest|hostel)\b/.test(t), owner: /\b(owner|no broker|without broker|bina broker)\b/.test(t)};
+}
+export const fairFlag = (rent, usual) => usual && rent < usual * 0.5 ? `Less than half the usual rent here - see the flat before paying anything` : "";
+async function rent(f, q, opts) {
+  const log = opts.log || (() => {}), a = rentAsk(q, f.place), c = cityOf(f.place || opts.memory?.profile?.city || "");
+  if (!c || !f.place) return {by: "Square Yards", text: `Which area? Reply like "2 BHK in Andheri West under 60k".`, items: [], ask: true};
+  const title = s => s.replace(/\b\w/g, x => x.toUpperCase()), area = title(a.area);
+  const ag = agent(byId("squareyards")); log("asking Square Yards…"); await ag.open();
+  const whole = area.toLowerCase() === c.toLowerCase(), sc = c === "Bengaluru" ? "Bangalore" : c === "Gurugram" ? "Gurgaon" : c;   // Square Yards uses the older city names
+  const args = {city_name: sc, ...(whole ? {} : {sublocality_name: area}), buildingtype: "Residential", limit: 12, ...(a.unit ? {unit_type: a.unit} : {}), ...(a.max ? {max_rent: a.max} : {}),
+    ...(a.furn ? {furnishing_status: [a.furn]} : {}), ...(a.pg ? {propertytype: "Pg"} : {}), ...(a.owner ? {usertype: "Owner"} : {})};
+  const [r, tr] = await Promise.all([ag.call("search_rent_listings", args), whole ? null : ag.call("get_location_rent_trends", {city_name: sc, location_name: area}).catch(() => null)]);
+  const want = area.toLowerCase().split(" ")[0];
+  const list = (r?.data?.rental_listings || []).filter(x => x.sale_rent_value > 0 && (whole || (x.sublocalityname || "").toLowerCase().includes(want)));   // Square Yards widens to nearby areas when it runs short; keep only the asked area
+  if (!list.length) return {by: "Square Yards", text: `Square Yards has no ${a.unit || "rental"} listings in ${area}${a.max ? " under " + rupee(a.max) : ""} right now. Try a nearby area or a higher budget.`, items: [], ask: true};
+  const usual = {}; for (const p of tr?.data?.location_prices || []) if (p.building_type === "residential" && p.property_type === "apartment" && p.unit_type) usual[p.unit_type] = p.price;
+  let flagged = 0;
+  const items = list.sort((x, y) => x.sale_rent_value - y.sale_rent_value).slice(0, 6).map(x => {
+    const flag = fairFlag(x.sale_rent_value, usual[x.unittype]); if (flag) flagged++;
+    return {text: `${[x.unittype, x.propertytype === "Pg" ? "PG" : (x.propertytype || "").toLowerCase()].filter(v => v && v !== "null").join(" ")}${x.projectname ? " · " + x.projectname : ""} · ${x.sublocalityname} · ${x.atreainsqft_value} sq ft · ${(x.furnishingstatus || "").toLowerCase()}${flag ? " · ⚠ " + flag : ""}`,
+      price: rupee(x.sale_rent_value) + "/mo", act: {label: "View", url: x.property_url}}; });
+  const u = a.unit && usual[a.unit] ? ` The usual rent for a ${a.unit} in ${area} is about ${rupee(usual[a.unit])}.` : "";
+  return {kind: "property", stats: {checked: list.length}, by: "Square Yards", title: `${a.pg ? "PGs" : a.unit || "Homes"} for rent in ${whole ? c : area + ", " + c}${a.max ? " under " + rupee(a.max) : ""} - live from Square Yards`, items,
+    note: `Cheapest first.${u}${flagged ? " Listings far below the usual rent are marked - that's how most rental scams start." : ""} View opens the listing on Square Yards.`};
+}
+// ---- property: buy (resale), new and under-construction projects, one project's RERA check, stamp duty
+const CR = q => { const m = q.toLowerCase().match(/(\d+(?:\.\d+)?)\s*(cr|crore|crores|l|lac|lakh|lakhs)\b/); return m ? Math.round(+m[1] * (/^c/.test(m[2]) ? 1e7 : 1e5)) : null; };
+const inr = n => n >= 1e7 ? `₹${(n / 1e7).toFixed(2).replace(/\.?0+$/, "")} Cr` : `₹${(n / 1e5).toFixed(1).replace(/\.0$/, "")} L`;
+const STATE = {mumbai: "Maharashtra", pune: "Maharashtra", thane: "Maharashtra", "navi mumbai": "Maharashtra", nagpur: "Maharashtra", nashik: "Maharashtra", bengaluru: "Karnataka", bangalore: "Karnataka", mysuru: "Karnataka",
+  delhi: "Delhi", "new delhi": "Delhi", gurugram: "Haryana", gurgaon: "Haryana", faridabad: "Haryana", noida: "Uttar Pradesh", "greater noida": "Uttar Pradesh", ghaziabad: "Uttar Pradesh", lucknow: "Uttar Pradesh",
+  hyderabad: "Telangana", chennai: "Tamil Nadu", coimbatore: "Tamil Nadu", kolkata: "West Bengal", ahmedabad: "Gujarat", surat: "Gujarat", vadodara: "Gujarat", jaipur: "Rajasthan", kochi: "Kerala", goa: "Goa", chandigarh: "Chandigarh", indore: "Madhya Pradesh", bhopal: "Madhya Pradesh"};
+const RERA_SITE = {Maharashtra: "https://maharera.maharashtra.gov.in", Karnataka: "https://rera.karnataka.gov.in", Haryana: "https://haryanarera.gov.in", "Uttar Pradesh": "https://www.up-rera.in", Delhi: "https://rera.delhi.gov.in",
+  Telangana: "https://rera.telangana.gov.in", "Tamil Nadu": "https://www.rera.tn.gov.in", "West Bengal": "https://rera.wb.gov.in", Gujarat: "https://gujrera.gujarat.gov.in", Rajasthan: "https://rera.rajasthan.gov.in", Kerala: "https://rera.kerala.gov.in", Goa: "https://rera.goa.gov.in"};
+export function propAsk(q) {
+  const t = q.toLowerCase();
+  const kind = /stamp\s*duty|registration (charge|fee)s?/.test(t) ? "duty"
+    : /\b(rera|builder|developer|project details|check|is .+ (safe|genuine|legit)|delayed|possession date)\b/.test(t) && !/\b(projects|options|flats in|homes in)\b/.test(t) ? "check"
+    : /\b(new launch|newly launched|new project|new projects|under.?construction|upcoming|launch|launches|builder flats?|ready.?to.?move|possession)\b/.test(t) ? "new"
+    : "resale";
+  const bhk = (t.match(/\b(\d(?:\.5)?)\s*-?\s*bhk\b/) || [])[1];
+  const status = /under.?construction|upcoming/.test(t) ? "Under Construction" : /new launch|newly launched|launch/.test(t) ? "New Launch" : /ready.?to.?move/.test(t) ? "Ready to Move" : null;
+  return {kind, unit: bhk ? bhk + " BHK" : null, max: CR(t), status};
+}
+export const delayFlag = (due, status, now = new Date()) => { const d = due ? new Date(due) : null;
+  return d && !isNaN(d) && d < now && !/ready/i.test(status || "") ? `RERA completion date ${d.toLocaleDateString("en-IN", {month: "short", year: "numeric"})} has passed and it is still ${String(status || "not ready").toLowerCase()}` : ""; };
+const median = a => { const b = a.filter(Number.isFinite).sort((x, y) => x - y); return b.length ? b[Math.floor(b.length / 2)] : null; };
+async function rera(ag, id) {
+  const r = await ag.call("get_project_rera_details", {project_id: String(id)}).catch(() => null), rows = r?.data?.rera_details || [];
+  const regs = [...new Set(rows.map(x => x.reg_no).filter(Boolean))], due = rows.map(x => x.proposed_completion_date).filter(Boolean).sort().pop();
+  const tot = rows.reduce((s, x) => s + (+x.no_of_appartment || 0), 0), booked = rows.reduce((s, x) => s + (+x.no_of_booked_appartment || 0), 0);
+  return {regs, due, sold: tot ? Math.round(booked / tot * 100) : null, promoter: rows[0]?.developer || ""};
+}
+async function deals(ag, id) {
+  const r = await ag.call("get_project_transactions", {dotcom_project_id: String(id)}).catch(() => null);
+  let all = []; for (const x of r?.data?.transactions || []) { try { all = all.concat(JSON.parse(x.all_transactions || "[]")); } catch {} }
+  const recent = all.filter(x => x.registration_date >= new Date(Date.now() - 2 * 365 * 864e5).toISOString().slice(0, 10));
+  const use = recent.length >= 3 ? recent : all;
+  return {n: use.length, rate: median(use.map(x => +x.rate_per_sqft)), last: all.map(x => x.registration_date).sort().pop()};
+}
+async function property(f, q, opts) {
+  const log = opts.log || (() => {}), a = propAsk(q), c = cityOf(f.place || opts.memory?.profile?.city || "");
+  const ttl = s => (s || "").replace(/\b\w/g, x => x.toUpperCase()), sc = c === "Bengaluru" ? "Bangalore" : c === "Gurugram" ? "Gurgaon" : c;
+  const cityRe = new RegExp("\\b(" + [c, sc, ...(IN.CITY_ALIASES[key(c)] || [])].filter(Boolean).join("|") + ")\\b", "gi");
+  const area = ttl((f.place || "").split(",")[0].replace(cityRe, " ").replace(/\s+/g, " ").trim()), state = STATE[(c || "").toLowerCase()] || "";
+  if (a.kind === "duty") {
+    const value = CR(q); if (!value || !state) return {by: "AVnester", text: `Tell me the price and city, like "stamp duty on 1.2 cr flat in Pune".`, items: [], ask: true};
+    const av = agent(forNeed("duty").find(x => x.id === "avnester")); log("asking AVnester…"); await av.open();
+    const uc = /under.?construction|new|builder/i.test(q) ? "under_construction" : /resale/i.test(q) ? "resale" : undefined;
+    const r = await av.call("estimate_stamp_duty_and_registration", {propertyValue: value, state, city: area || c, ...(uc ? {constructionStatus: uc} : {}), ...(/\b(woman|women|wife|mother|female|mahila)\b/i.test(q) ? {buyerGender: "female"} : {})});
+    const txt = typeof r === "string" ? r : JSON.stringify(r);
+    const num = k => { const m = txt.match(new RegExp('"' + k + '"\\s*:\\s*(\\d+(?:\\.\\d+)?)')); return m ? +m[1] : null; };
+    const sd = num("stampDuty") ?? num("stamp_duty"), rg = num("registrationCharge") ?? num("registrationFee") ?? num("registration_charge"), tot = num("totalGovernmentCharges") ?? num("total");
+    const items = [sd != null && {text: "Stamp duty", price: rupee(sd)}, rg != null && {text: "Registration charge", price: rupee(rg)}, tot != null && {text: "Total government charges", price: rupee(tot)}].filter(Boolean);
+    return items.length ? {by: "AVnester", title: `Stamp duty and registration on a ${inr(value)} home in ${area || c}, ${state} - estimate from AVnester`, items, note: "An estimate from published state rates. The sub-registrar's figure on the day is final."}
+      : {by: "AVnester", text: txt.slice(0, 600), items: []};
+  }
+  if (!c) return {by: "Square Yards", text: `Which city or area? Reply like "2 BHK under construction in Wakad, Pune".`, items: [], ask: true};
+  const ag = agent(byId("squareyards")); log("asking Square Yards…"); await ag.open();
+  if (a.kind === "check" || a.kind === "new") {
+    const name = a.kind === "check" ? (q.replace(/\b(check|rera|of|for|the|project|projects|details|builder|developer|is|safe|genuine|legit|delayed|possession|date|kya|hai|status|in|at|near|flat|flats|by)\b/gi, " ").replace(new RegExp("\\b(" + [c, area].filter(Boolean).join("|") + ")\\b", "gi"), " ").replace(/\s+/g, " ").trim()) : "";
+    const args = {city_name: sc, limit: 6, ...(area && a.kind === "new" ? {location: [area]} : {}), ...(a.unit ? {unit_type: [a.unit]} : {}), ...(a.max ? {max_price: a.max} : {}), ...(a.status ? {project_status: [a.status]} : {}), ...(name ? {project_name: [name]} : {})};
+    let r = await ag.call("search_new_projects", args), list = r?.data?.projects || [];
+    if (area && a.kind === "new") list = list.filter(p => (p.sublocation || "").toLowerCase().includes(area.toLowerCase().split(" ")[0]));
+    if (!list.length) return {by: "Square Yards", text: name ? `Square Yards has no project called "${name}" in ${c}. Check the spelling, or search the state RERA site${RERA_SITE[state] ? ": " + RERA_SITE[state] : ""}.` : `Square Yards has no ${a.status ? a.status.toLowerCase() + " " : "new "}projects${area ? " in " + area : ""}${a.max ? " under " + inr(a.max) : ""} right now.`, items: [], ask: true};
+    list = list.slice(0, a.kind === "check" ? 2 : 5); log("checking RERA and registered sales…");
+    const extra = await Promise.all(list.map(p => Promise.all([rera(ag, p.projectid), deals(ag, p.projectid)])));
+    let flagged = 0;
+    const items = list.map((p, i) => { const [rr, dd] = extra[i], flags = [];
+      const late = delayFlag(rr.due, /partial/i.test(p.status) ? "only partly complete" : p.status); if (late) flags.push(late);
+      const rate = dd.n >= 3 && dd.rate && (!p.price_per_sqft || (dd.rate > p.price_per_sqft * 0.4 && dd.rate < p.price_per_sqft * 2.5)) ? dd.rate : null;   // drop land or bulk deeds that distort the median
+      if (flags.length) flagged++;
+      const bits = [p.status, p.developer?.name && `by ${p.developer.name}`,
+        rr.regs.length ? `RERA ${rr.regs.slice(0, 2).join(", ")}${rr.regs.length > 2 ? " +" + (rr.regs.length - 2) : ""}` : !/ready/i.test(p.status) && "RERA number not in Square Yards' data - look it up before paying", rr.due && `RERA completion ${new Date(rr.due).toLocaleDateString("en-IN", {month: "short", year: "numeric"})}`,
+        rr.sold != null && `${rr.sold}% booked`, rate && `${dd.n} registered sales, median ₹${Math.round(rate).toLocaleString("en-IN")}/sq ft carpet`].filter(Boolean);
+      return {text: `${p.projectname} · ${p.sublocation}${p.sizes ? " · " + p.sizes : ""} · ${bits.join(" · ")}${flags.length ? " · ⚠ " + flags.join("; ") : ""}`, price: p.price_starting > 0 && p.pricetext ? "₹" + p.pricetext : "", act: {label: "View", url: p.project_url}}; });
+    return {kind: "property", stats: {checked: list.length}, by: "Square Yards",
+      title: a.kind === "check" ? `${list[0].projectname}, ${c} - RERA and registered sales (Square Yards)` : `${a.status || "New"} projects${a.unit ? " with " + a.unit : ""} in ${area || c}${a.max ? " under " + inr(a.max) : ""} - live from Square Yards`, items,
+      note: `RERA numbers, completion dates and booked units are from RERA filings; registered sales are actual deeds from the state registration office, so you can see what buyers really paid.${flagged ? " Marked projects are past their RERA completion date - ask the builder for the extension approved by RERA." : ""}${RERA_SITE[state] ? " Verify any RERA number at " + RERA_SITE[state] + "." : ""}`};
+  }
+  // resale
+  const args = {city_name: sc, buildingtype: "Residential", limit: 12, ...(area ? {sublocality_name: area} : {}), ...(a.unit ? {unit_type: a.unit} : {}), ...(a.max ? {max_price: a.max} : {})};
+  const r = await ag.call("search_resale_listings", args);
+  const list = (r?.data?.combined_listings || []).filter(x => x.listing_type === "resale" && x.sale_rent_value > 0 && (!area || (x.sublocalityname || "").toLowerCase().includes(area.toLowerCase().split(" ")[0])));
+  if (!list.length) return {by: "Square Yards", text: `Square Yards has no ${a.unit || "homes"} for sale${area ? " in " + area : " in " + c}${a.max ? " under " + inr(a.max) : ""} right now. Try a nearby area, a higher budget, or "new projects in ${area || c}".`, items: [], ask: true};
+  const items = list.sort((x, y) => x.sale_rent_value - y.sale_rent_value).slice(0, 6).map(x => ({text: `${x.unittype || ""} ${(x.propertytype || "").toLowerCase()} · ${x.projectname || ""} · ${x.sublocalityname} · ${x.atreainsqft_value} sq ft · ${String(x.possession_status || "").toLowerCase()} · ₹${Math.round(x.sale_rent_value / x.atreainsqft_value).toLocaleString("en-IN")}/sq ft`.replace(/ · (?= · )/g, ""),
+    price: inr(x.sale_rent_value), act: {label: "View", url: x.property_url}}));
+  return {kind: "property", stats: {checked: list.length}, by: "Square Yards", title: `${a.unit || "Homes"} for sale in ${area || c}${a.max ? " under " + inr(a.max) : ""} - live from Square Yards`, items,
+    note: `Cheapest first. Ask "check <project name>" for its RERA number, completion date and what buyers actually registered.`};
+}
+
 export async function run(f, q, opts = {}) {
   if (f.need === "bus" || f.need === "flight") {
     const last = opts.memory?.m?.ambient?.lastFrom, o = {home: opts.memory?.profile?.city || last || "", homeNote: !opts.memory?.profile?.city && last ? ` (from ${city(last)} like last time - say "from X" to change)` : ""}, log = opts.log || (() => {});
@@ -214,6 +332,8 @@ export async function run(f, q, opts = {}) {
   }
   if (f.need === "train") { const last = opts.memory?.m?.ambient?.lastFrom; return trains(f, q, opts.log || (() => {}), {home: opts.memory?.profile?.city || last || "", homeNote: !opts.memory?.profile?.city && last ? ` (from ${city(last)} like last time)` : ""}); }
   if (f.need === "shopping") return shop(f, q, opts);
+  if (f.need === "rent") return rent(f, q, opts);
+  if (f.need === "property") return property(f, q, opts);
   if (f.need === "food") {                                   // connected delivery apps first (cart in one tap); otherwise real menu prices nearby
     const d = await food(f, q, opts);
     if (d.items?.length) return d;

@@ -4,7 +4,7 @@ import * as IN from "./india.js";
 // Needs where live Indian agents exist in the registry (census Dec 2026). Adding one = one entry here.
 export const AGENT_NEEDS = new Set(["bus", "train", "flight", "hotel", "usedcar", "shopping", "grocery", "finance", "status"]);
 const VERB = {food: "order", cake: "order", grocery: "order", medicine: "order", cab: "book", bus: "book", train: "book", flight: "book", hotel: "book",
-  movie: "book", doctor: "book", homeservice: "book", sports: "book", shopping: "buy", usedcar: "search", rent: "search", finance: "calculate", status: "check"};
+  movie: "book", doctor: "book", homeservice: "book", sports: "book", shopping: "buy", usedcar: "search", rent: "search", property: "search", finance: "calculate", status: "check"};
 const title = s => (s || "").replace(/\b\w/g, c => c.toUpperCase());
 
 function placeInfo(name) {

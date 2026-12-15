@@ -93,7 +93,7 @@ One honest limit : the companies' agents still rank the results they return. The
 
 ## Which vertical agents let Bubble in
 
-Open standards do not mean open doors. Of the Indian vertical agents Bubble found, four answer anyone, two accept a user's login and three admit only apps they have approved. Each one that publishes a contact has been asked directly for more.
+Open standards do not mean open doors. A December 2026 sweep of the registry, the directories and Indian company announcements found 38 Indian vertical agents. 14 answer anyone, 20 accept a user's own login, and 4 admit only apps they have approved. Bubble has working code for 7 of them today; the rest are listed in `agents.js` with what they do.
 
 | Vertical agent | Access for outside agents | What Bubble gets today | Asked |
 | --- | --- | --- | --- |
@@ -101,20 +101,23 @@ Open standards do not mean open doors. Of the Indian vertical agents Bubble foun
 | Yaanmitra (MCP) | Open, no login | Trains with seat status, plus bus, flight and cab fares on the route | Wrote 10 Dec 2026 for booking deep links |
 | CheapestInIndia (MCP) | Open, no login | Product prices across Indian stores | Wrote 10 Dec 2026 for an accessories flag and affiliate codes |
 | IndiaRestros (MCP) | Open, no login | Dishes and menu prices by area | Wrote 10 Dec 2026 for an order action |
+| Square Yards (MCP) | Open, no login | Flats to rent or buy, new and under-construction projects with RERA numbers, RERA completion dates, units booked and the median price from registered sale deeds. Bubble flags a rent below half the area's usual rent and a project past its RERA completion date | Not yet |
+| AVnester (MCP) | Open, no login | Stamp duty and registration estimates by state and city | Not yet |
 | Zerodha Kite (MCP) | User logs in once | Login works from Bubble; features not built | None needed |
 | Upstox (MCP) | User logs in once | Login works from Bubble; features not built | None needed |
 | Swiggy (MCP) | Approved apps only | Nothing yet | Applied 9 Dec 2026 |
 | Cleartrip (MCP) | Approved apps only | Nothing yet | No public partner contact found |
 | Zomato (MCP) | Personal use only, third-party apps not permitted | Nothing yet | Wrote 10 Dec 2026 asking to be considered despite the rule |
-| Uber, Ola, Rapido, IRCTC | No public agent | Bubble opens their app with the trip filled in | Not applicable |
+| eCourtsIndia, India Property Register, IndiaCos (MCP and A2A) | User logs in; paid per call | Court cases by party, RERA projects by pincode, company records. Not used yet: Bubble keeps to free agents for now | Not applicable |
+| Uber, Ola, Rapido, IRCTC, NoBroker, MagicBricks, 99acres, Housing.com | No public agent | Bubble opens their app with the request filled in | Not applicable | Bubble opens their app with the trip filled in | Not applicable |
 
-No Indian consumer company publishes an A2A agent card yet, so Bubble's first live A2A agents are global : AllRatesToday answers currency questions ("100 dollar in rupees") and What's Up In answers events in 75 cities abroad ("events in Dubai this weekend"). Bubble hands each one the goal in plain words and the agent decides how to answer.
+A few Indian data companies now publish A2A agent cards (IndiaInsurances, IndiaRestros, IndiaCos, India Property Register), but no consumer app does, so Bubble's first live A2A agents are global : AllRatesToday answers currency questions ("100 dollar in rupees") and What's Up In answers events in 75 cities abroad ("events in Dubai this weekend"). Bubble hands each one the goal in plain words and the agent decides how to answer.
 
 ## The evidence : tests and numbers
 
 Every claim in this document rests on something that was run, not assumed. The numbers below are what came back.
 
-**How many agents exist.** Bubble read the full public MCP registry : 331,902 entries describing 85,676 distinct servers, of which 59,759 can be reached over the internet. A first pass found about 24,400 that answer without a login. A slower second pass over the 47,512 that failed the first is half done : of 23,482 checked, 10,788 answered openly after all and 6,364 need a user login, of which 5,071 let a new app register itself automatically. Bubble keeps its own searchable index of 12,263 open servers because the registry's search only matches names.
+**How many agents exist.** Bubble read the full public MCP registry : 331,902 entries describing 85,676 distinct servers, of which 59,759 can be reached over the internet. A first pass found about 24,400 that answer without a login. A slower second pass over the 47,512 that failed the first is half done : of 23,482 checked, 10,788 answered openly after all and 6,364 need a user login, of which 5,071 let a new app register itself automatically. Bubble keeps its own searchable index because the registry's search only matches names. A full re-check on 15 Dec 2026 of all 64,969 remote servers in the registry found 33,113 that answer without a login, 20,577 that need one and 11,234 that no longer respond; the index now holds 32,481 distinct open servers. Bubble also keeps a copy of the 970 agents in the public A2A registry (`a2a_index.json`).
 
 **How well Bubble understands.**
 
@@ -158,12 +161,13 @@ Bubble is a set of small parts with one job each, so that each can be tested and
 | `india.js` | Code knowledge of India : 50 plus cities, about 150 neighbourhoods, brands, Hinglish words, typo fixing |
 | `memory.js` | The three memories (conversation, habits, things you told it), stored only in the browser, viewable and erasable |
 | `route.js` | Which apps fit a request and the app links with your search filled in |
-| `flows.js` | Calls the vertical agents, checks and cleans their results and turns them into cards |
+| `flows.js` | Calls the vertical agents (travel, prices, dishes, rentals, property and RERA checks, stamp duty), checks and cleans their results and turns them into cards |
 | `agents.js` | The list of vertical agents and the one-time login flow (OAuth) for those that need it |
 | `bubble.js` | The MCP client and the guards against money moves and hidden instructions |
 | `a2a.js` | The A2A client for handing a task to another company's agent |
 | `a2aflows.js` | The live A2A flows : currency through AllRatesToday and events abroad through What's Up In |
-| `index.json` | Bubble's own index of 12,263 open MCP servers |
+| `index.json` | Bubble's own index of 32,481 open MCP servers (re-checked 15 Dec 2026) |
+| `a2a_index.json` | The 970 agents in the public A2A registry, with their agent card addresses |
 | `site.js`, `_headers` | Serves the site and the model file from Bubble's own address, with the security headers iPhone Safari needs |
 | `privacy.html` | The privacy notice under India's DPDP Act |
 
@@ -189,7 +193,7 @@ Each lesson below cost at least one failed version. The middle column is what ac
 | --- | --- | --- |
 | Who an agent can call is decided by business, not by code | Swiggy, Zomato and Cleartrip all publish MCP servers. All three refused Bubble's login request because only apps they have approved may connect | Partnerships come first; the code to connect is already written |
 | The open doors belong to companies that want demand | The four vertical agents open to anyone are mid-sized. The market leaders in food, cabs and rail are closed | Start with the open ones, show the demand, then approach the leaders |
-| A registry is not a directory | 331,902 registry entries turned out to be 85,676 distinct servers, the registry search matches names only and many listed servers do not respond | Bubble keeps its own tested index of 12,263 open servers |
+| A registry is not a directory | 331,902 registry entries turned out to be 85,676 distinct servers, the registry search matches names only and many listed servers do not respond | Bubble keeps its own tested index of open servers, re-checked regularly (32,481 in Dec 2026) |
 | "Dead" often means "we gave up too early" | The first census marked Zomato and Paytm Travel as dead because our checker timed out. A slower re-check found 10,788 more open servers | Retry slowly before calling anything dead |
 
 **About the product**

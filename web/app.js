@@ -27,6 +27,8 @@ const EXAMPLES = [
   {q: "Best price for Sony WH-1000XM5", agent: "cheapest"},
   {q: "Trains Mumbai to Ahmedabad tomorrow", agent: "yaanmitra"},
   {q: "Pizza in Koramangala, Bangalore", agent: "indiarestros"},
+  {q: "2 BHK on rent in Andheri West under 70k", agent: "squareyards"},
+  {q: "Under construction projects in Powai", agent: "squareyards"},
   {q: "kal pune se goa bus", agent: "paytm"},
 ];
 const healthy = {};
@@ -36,7 +38,7 @@ async function checkAgents() {
 }
 function chips(container) {
   const row = el("div", "chips");
-  for (const e of EXAMPLES.filter(e => healthy[e.agent] !== false).slice(0, 4)) button(row, e.q, () => handle(e.q), "chip");
+  for (const e of EXAMPLES.filter(e => healthy[e.agent] !== false).slice(0, 6)) button(row, e.q, () => handle(e.q), "chip");
   container.appendChild(row); scroll();
 }
 
@@ -65,9 +67,11 @@ function showLive(r, ms) {
   for (const it of L.items || []) out.appendChild(card(it));
   if (L.note) say(L.note, "dim");
   if (L.items?.length) trace(r, L, ms);
-  if (L.items?.length > 1) say("Say 'book 2' or 'cheapest' to pick one.", "dim");
+  if (lastItems.length > 1) say(L.kind === "property" ? "Say 'open 2' to see one on the listing site." : "Say 'book 2' or 'cheapest' to pick one.", "dim");
+  lastKind = L.kind || "";
   scroll();
 }
+let lastKind = "";
 const ORD = {first: 1, pehla: 1, pehli: 1, "1st": 1, second: 2, dusra: 2, dusri: 2, "2nd": 2, third: 3, teesra: 3, "3rd": 3, last: -1, cheapest: "c", sasta: "c", sabse: "c"};
 function pickFromLast(q) {           // "book", "book 2", "pehla wala book karo", "cheapest one" -> that result from the last answer
   const t = q.toLowerCase().trim();
@@ -109,10 +113,17 @@ async function handle(q) {
   if (/^privacy$/i.test(q)) return openPanel("privacy");
   if (/^(why|about|why bubble|what is (this|bubble))\??$/i.test(q)) return openPanel("why");
   if (/^(help|what can you do|kya kar sakte( ho)?)\??$/i.test(q)) { say("Ask for something you'd otherwise open an app for. Bubble asks the companies' own agents and shows live answers here. Live today:", "bot"); chips(out); return; }
+  const cm = q.match(/^connect\s+(.+)$/i);
+  if (cm) { const want = cm[1].toLowerCase().replace(/[^a-z0-9 ]/g, ""), a = AG.AGENTS.find(x => x.login && (x.name.toLowerCase().includes(want) || x.id === want.replace(/ /g, "")));
+    if (!a) { say(`Bubble doesn't know an app called "${cm[1]}" that needs connecting. Apps you can connect: ${AG.AGENTS.filter(x => x.login && AG.usable(x)).map(x => x.name).join(", ")}.`, "bot"); return; }
+    if (!AG.usable(a)) { say(`${a.name} only lets apps it has approved connect, so Bubble can't connect it yet.`, "bot"); return; }
+    say(`Asking ${a.name} to open its own sign-in page. Bubble never sees your password; the access stays on this device.`, "bot");
+    try { location.href = await AG.startConnect(a, "/"); } catch (e) { say(`${a.name} said: ${e.message}`, "bot"); }
+    return; }
   if (/^(disconnect|logout|log out)\b/i.test(q)) { AG.AGENTS.forEach(AG.disconnect); say("Disconnected every app. Bubble holds no app access on this device.", "bot"); return; }
   const pick = pickFromLast(q);
   if (pick) {
-    const {it, guessed} = pick, d = say(`${guessed ? "The first one" : "This one"}: ${it.text} ${it.price || ""}\nBubble can't log in or pay for you, so it opens the exact page - you finish there (seat, details, payment).${guessed ? " Want another? Say 'book 2' or 'cheapest'." : ""}`, "bot");
+    const {it, guessed} = pick, d = say(`${guessed ? "The first one" : "This one"}: ${it.text} ${it.price || ""}\n${lastKind === "property" ? "It opens the listing on the site that has it - contact the owner or builder there, and never pay a token amount before visiting." : "Bubble can't log in or pay for you, so it opens the exact page - you finish there (seat, details, payment)."}${guessed ? (lastKind === "property" ? " Want another? Say 'open 2'." : " Want another? Say 'book 2' or 'cheapest'.") : ""}`, "bot");
     if (it.act?.url) d.appendChild(el("br")), d.appendChild(link(it.act.label, it.act.url));
     return;
   }
@@ -138,6 +149,12 @@ function askApproval(a) {
 }
 
 // ---- panels: Why Bubble, Privacy, Memory (inside the page; closing returns to the chat)
+const LIVE_NOTE = {paytm: "live flights and buses", yaanmitra: "trains with seat status", cheapest: "product prices across Indian stores", indiarestros: "dishes and menu prices near you",
+  squareyards: "flats to rent or buy, new projects with RERA numbers and registered sale prices", avnester: "stamp duty and registration estimates"};
+const AGTABLE = AG.AGENTS.map(a => !a.login ? `<tr><td>${a.name}</td><td class="ok">open</td><td>${LIVE_NOTE[a.id] || "agent is open; Bubble answers with it as these requests are added"}</td></tr>`
+  : !AG.usable(a) ? `<tr><td>${a.name}</td><td class="wait">approval needed</td><td>agent exists; only apps it approves may connect</td></tr>`
+  : `<tr><td>${a.name}</td><td class="ok">sign in</td><td>say "connect ${a.name.toLowerCase()}" to link your own account</td></tr>`).join("") +
+  `<tr><td>Uber, Ola, Rapido, IRCTC, NoBroker, MagicBricks, 99acres, Housing.com</td><td class="no">none</td><td>no agent outside apps can call - Bubble opens the app with your request filled in</td></tr>`;
 const WHY = `<h2>Why Bubble</h2>
 <p>Today every task means opening a different app. Bubble is the opposite: one personal agent that understands what you want, then asks the companies' own agents - over open standards (MCP and A2A) - and brings the answers back to you.</p>
 <p>Bubble runs on your device. Understanding and memory stay here; each company sees only the request it needs. No account, no server storing your data.</p>
@@ -150,15 +167,7 @@ const WHY = `<h2>Why Bubble</h2>
                          └ live results ─▶ checked, junk removed ─▶ you tap to finish</div>
 <h3>Which companies' agents Bubble can talk to today</h3>
 <table class="map">
-<tr><td>Paytm Travel</td><td class="ok">open</td><td>live flights and buses</td></tr>
-<tr><td>Yaanmitra</td><td class="ok">open</td><td>trains with seat status, other ways to travel</td></tr>
-<tr><td>CheapestInIndia</td><td class="ok">open</td><td>product prices across Indian stores</td></tr>
-<tr><td>IndiaRestros</td><td class="ok">open</td><td>dishes and menu prices near you</td></tr>
-<tr><td>Swiggy</td><td class="wait">applied</td><td>agent exists; only approved apps may connect</td></tr>
-<tr><td>Zomato</td><td class="no">closed</td><td>agent exists; personal use only, no third-party apps</td></tr>
-<tr><td>Cleartrip</td><td class="wait">approval needed</td><td>agent exists; approved apps only</td></tr>
-<tr><td>Zerodha, Upstox</td><td class="ok">open</td><td>agents allow login; Bubble support coming</td></tr>
-<tr><td>Uber, Ola, Rapido, IRCTC</td><td class="no">none</td><td>no agent outside apps can call - Bubble opens the app with your trip filled in</td></tr>
+${AGTABLE}
 </table>
 <h3>What building it taught</h3>
 <ul>
@@ -189,7 +198,7 @@ async function boot() {
   $("#ver").textContent = C.VERSION.replace("bubble ", "v");
   const intro = el("div");
   intro.append(el("div", "hero", "Your personal agent. Ask for what you need - Bubble asks the companies' own agents and brings back live answers."),
-               el("div", "live", "Live today: flights, trains and buses, product prices and restaurant dishes (India-focused). Runs on your device - nothing stored on a server. Try one:"));
+               el("div", "live", "Live today: flights, trains and buses, product prices, restaurant dishes, flats to rent or buy, and new projects with their RERA check (India-focused). Runs on your device - nothing stored on a server. Try one:"));
   out.appendChild(intro);
   const jc = store.getItem("bubble.justConnected"); if (jc) { store.setItem("bubble.justConnected", ""); say(`${jc} connected.`, "bot"); }
   const crashed = pref.get("bubble.loading");

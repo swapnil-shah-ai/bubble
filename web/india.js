@@ -113,8 +113,10 @@ export const NEEDS = {
     say: "home services", apps: [{name: "Urban Company", url: p => `https://www.urbancompany.com/${p.citySlug || "mumbai"}`}, {name: "Google Maps", url: p => `https://www.google.com/maps/search/${S(p.q + (p.near ? " near " + p.near : ""))}`}]},
   usedcar: {words: "second hand used car cars bike scooty",
     say: "used vehicles", apps: [{name: "Cars24", url: p => `https://www.cars24.com/buy-used-car?city=${S(p.citySlug || "")}`}, G("OLX")]},
-  rent: {words: "rent flat pg room 1bhk 2bhk 3bhk apartment house",
+  rent: {words: "rent kiraye kiraya kiraaye flat pg room 1bhk 2bhk 3bhk bhk apartment house",
     say: "a place to rent", apps: [{name: "NoBroker", url: p => `https://www.nobroker.in/property/rent/${p.citySlug || "mumbai"}/${S(p.localityTitle || "")}`}, G("MagicBricks")]},
+  property: {words: "resale rera builder builders developer possession launch",
+    say: "a home to buy", apps: [{name: "Square Yards", url: p => `https://www.squareyards.com/sale/property-for-sale-in-${p.citySlug || "mumbai"}`}, G("99acres"), G("MagicBricks")]},
   finance: {words: "emi loan loans sip fd interest insurance calculator tax gst mutual fund ppf nps premium",
     say: "money maths", apps: [G("EMI calculator"), G("SIP calculator")]},
   status: {words: "landed status delayed delay arrival departure pnr",
@@ -126,7 +128,7 @@ const BRAND_NEED = {swiggy: "food", zomato: "food", eatsure: "food", dominos: "f
   uber: "cab", ola: "cab", rapido: "cab", namma: "cab", redbus: "bus", abhibus: "bus", irctc: "train", confirmtkt: "train", ixigo: "train", indigo: "flight", makemytrip: "flight", mmt: "flight",
   oyo: "hotel", bookmyshow: "movie", bms: "movie", pvr: "movie", inox: "movie", pharmeasy: "medicine", "1mg": "medicine", netmeds: "medicine", apollo: "medicine",
   amazon: "shopping", flipkart: "shopping", myntra: "shopping", meesho: "shopping", ajio: "shopping", nykaa: "shopping", practo: "doctor", urbanclap: "homeservice", urban: "homeservice",
-  cars24: "usedcar", olx: "usedcar", nobroker: "rent", magicbricks: "rent", playo: "sports", fnp: "cake"};
+  cars24: "usedcar", olx: "usedcar", nobroker: "rent", magicbricks: "rent", squareyards: "property", lodha: "property", godrej: "property", hiranandani: "property", oberoi: "property", prestige: "property", sobha: "property", dlf: "property", playo: "sports", fnp: "cake"};
 const WORD2NEED = {...BRAND_NEED};
 for (const [k, v] of Object.entries(NEEDS)) for (const w of v.words.split(" ")) if (!WORD2NEED[w]) WORD2NEED[w] = k;
 export const NEED_WORDS = Object.keys(WORD2NEED);
@@ -150,13 +152,15 @@ export function findNeed(q) {
   const places = new Set(Object.keys(LOCALITIES).concat(...Object.values(CITY_ALIASES)).flatMap(x => x.split(" ")));
   let need = null, hitWord = null;
   // specific things beat generic ones ("biryani" beats "lunch", "cake" beats "birthday")
-  const priority = ["cake","medicine","grocery","flight","train","bus","hotel","movie","doctor","homeservice","usedcar","rent","sports","cab","shopping","food"];
+  const priority = ["cake","medicine","grocery","flight","train","bus","hotel","movie","doctor","homeservice","usedcar","property","rent","sports","cab","shopping","food"];
   const found = toks.map(t => WORD2NEED[t]).filter(Boolean);
   const brandHit = toks.find(t => BRAND_NEED[t]);
   const GENERIC_NEED = new Set("food lunch dinner breakfast order eat hungry bhook khana restaurant restaurants nashta nasta birthday club ticket tickets price buy deal sale delivery service".split(" "));
   const AMBIG = new Set(["ac", "service", "near", "home", "auto", "show", "court", "club", "used", "second", "hand", "room", "stay", "ride", "drop", "pickup", "deal", "sale", "watch", "phone", "tv", "status", "running", "live", "class"]);
   const joined = " " + toks.join(" ") + " ";
   const PHRASE = {"ac service": "homeservice", "ac repair": "homeservice", "ac servicing": "homeservice", "car wash": "homeservice", "bike wash": "homeservice", "south indian": "food", "north indian": "food",
+    "for sale": "property", "flat for sale": "property", "flats for sale": "property", "buy flat": "property", "buy a flat": "property", "buy house": "property", "buy a house": "property", "buy home": "property", "flat kharidna": "property", "ghar kharidna": "property",
+    "new project": "property", "new projects": "property", "new launch": "property", "under construction": "property", "underconstruction": "property", "ready to move": "property", "stamp duty": "property", "registration charges": "property", "possession date": "property",
     "home loan": "finance", "car loan": "finance", "personal loan": "finance", "bike taxi": "cab", "flight status": "status", "train status": "status",
     "jana hai": "bus", "jaana hai": "bus", "jana he": "bus", "jaana he": "bus", "trip to": "bus", "travel to": "bus", "going to": "bus", "jaunga": "bus", "jaungi": "bus", "jaana": "bus", "jana": "bus"};
   const TRAVELP = /^(jana hai|jaana hai|jana he|jaana he|trip to|travel to|going to|jaunga|jaungi|jaana|jana)$/;

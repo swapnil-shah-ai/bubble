@@ -49,6 +49,8 @@ async function ask(agent, text, log) {
 
 export async function run(q, {log = () => {}} = {}) {
   const cur = currencyAsk(q), ev = !cur && eventsAsk(q);
+  if (!cur && !ev && EVENT_WORD.test(q) && /\b(in|at|near)\s+[a-z]/i.test(q) && !/\b(book|ticket|tickets|movie|cricket|match)\b/i.test(q))   // events, but a city What's Up In doesn't cover
+    return {by: "What's Up In (A2A)", a2a: true, title: "", items: [], text: `The events agent Bubble uses (What's Up In) covers ${EVENT_CITIES.length} cities such as ${EVENT_CITIES.slice(0, 5).join(", ")} - not this one yet. No Indian city has an open events agent today.`};
   if (!cur && !ev) return null;
   const agent = A2A_LIVE.find(a => a.id === (cur ? "allratestoday" : "whatsupin"));
   const send = (cur || ev).text;
