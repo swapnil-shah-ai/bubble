@@ -117,7 +117,7 @@ A few Indian data companies now publish A2A agent cards (IndiaInsurances, IndiaR
 
 Every claim in this document rests on something that was run, not assumed. The numbers below are what came back.
 
-**How many agents exist.** Bubble read the full public MCP registry : 331,902 entries describing 85,676 distinct servers, of which 59,759 can be reached over the internet. A first pass found about 24,400 that answer without a login. A slower second pass over the 47,512 that failed the first is half done : of 23,482 checked, 10,788 answered openly after all and 6,364 need a user login, of which 5,071 let a new app register itself automatically. Bubble keeps its own searchable index because the registry's search only matches names. A full re-check on 15 Dec 2026 of all 64,969 remote servers in the registry found 33,113 that answer without a login, 20,577 that need one and 11,234 that no longer respond; the index now holds 32,481 distinct open servers. Bubble also keeps a copy of the 970 agents in the public A2A registry (`a2a_index.json`).
+**How many agents exist.** Bubble read the full public MCP registry : 331,902 entries describing 85,676 distinct servers, of which 59,759 can be reached over the internet. A first pass found about 24,400 that answer without a login. A slower second pass over the 47,512 that failed the first is half done : of 23,482 checked, 10,788 answered openly after all and 6,364 need a user login, of which 5,071 let a new app register itself automatically. Bubble keeps its own searchable index because the registry's search only matches names. A full re-check on 15 Dec 2026 of 66,105 remote MCP servers (the whole registry plus the allagents.app directory) found 34,729 that answer without a login, 22,119 that need one and 9,257 that no longer respond; the index holds 33,915 distinct open servers. Bubble also keeps 1,866 public A2A agent cards from the A2A registry and allagents.app (`a2a_index.json`).
 
 **How well Bubble understands.**
 
@@ -166,8 +166,8 @@ Bubble is a set of small parts with one job each, so that each can be tested and
 | `bubble.js` | The MCP client and the guards against money moves and hidden instructions |
 | `a2a.js` | The A2A client for handing a task to another company's agent |
 | `a2aflows.js` | The live A2A flows : currency through AllRatesToday and events abroad through What's Up In |
-| `index.json` | Bubble's own index of 32,481 open MCP servers (re-checked 15 Dec 2026) |
-| `a2a_index.json` | The 970 agents in the public A2A registry, with their agent card addresses |
+| `index.json` | Bubble's own index of 33,915 open MCP servers (re-checked 15 Dec 2026) |
+| `a2a_index.json` | 1,866 public A2A agents with their agent card addresses |
 | `site.js`, `_headers` | Serves the site and the model file from Bubble's own address, with the security headers iPhone Safari needs |
 | `privacy.html` | The privacy notice under India's DPDP Act |
 
@@ -193,7 +193,7 @@ Each lesson below cost at least one failed version. The middle column is what ac
 | --- | --- | --- |
 | Who an agent can call is decided by business, not by code | Swiggy, Zomato and Cleartrip all publish MCP servers. All three refused Bubble's login request because only apps they have approved may connect | Partnerships come first; the code to connect is already written |
 | The open doors belong to companies that want demand | The four vertical agents open to anyone are mid-sized. The market leaders in food, cabs and rail are closed | Start with the open ones, show the demand, then approach the leaders |
-| A registry is not a directory | 331,902 registry entries turned out to be 85,676 distinct servers, the registry search matches names only and many listed servers do not respond | Bubble keeps its own tested index of open servers, re-checked regularly (32,481 in Dec 2026) |
+| A registry is not a directory | 331,902 registry entries turned out to be 85,676 distinct servers, the registry search matches names only and many listed servers do not respond | Bubble keeps its own tested index of open servers, re-checked regularly (33,915 in Dec 2026) |
 | "Dead" often means "we gave up too early" | The first census marked Zomato and Paytm Travel as dead because our checker timed out. A slower re-check found 10,788 more open servers | Retry slowly before calling anything dead |
 
 **About the product**
