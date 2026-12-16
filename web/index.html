@@ -43,7 +43,7 @@
   form#f { display: flex; border-top: 1px solid #222; padding: 10px 14px 6px; gap: 8px; }
   #in { flex: 1; background: #000; color: #fff; border: 0; outline: 0; font: inherit; font-size: 16px; }
   #go { margin: 0; padding: 4px 12px; }
-  #foot { display: flex; gap: 16px; padding: 0 14px calc(10px + env(safe-area-inset-bottom)); font-size: 12px; }
+  #foot { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 0 14px calc(10px + env(safe-area-inset-bottom)); font-size: 12px; }
   #foot a { color: #7a7a7a; text-decoration: none; cursor: pointer; white-space: nowrap; } #foot a:hover { color: #bbb; }
   #panel { position: fixed; inset: 0; background: rgba(0,0,0,.96); display: none; overflow-y: auto; z-index: 10; }
   #panel .in { max-width: 720px; margin: 0 auto; padding: calc(16px + env(safe-area-inset-top)) 18px 40px; }
@@ -59,7 +59,7 @@
   <div id="top"><b>Bubble</b><span class="by">an experiment by <a href="https://www.linkedin.com/in/connectswapnil" target="_blank" rel="noopener">Swapnil Shah</a></span><span id="ver"></span></div>
   <div id="out"></div>
   <form id="f"><span style="color:#7ee787;font-family:ui-monospace,Menlo,monospace">&gt;</span><input id="in" autocomplete="off" autocapitalize="off" enterkeyhint="send" placeholder="What do you need? English or Hinglish"><button id="go" type="submit">Go</button></form>
-  <div id="foot"><a data-p="why">Why Bubble</a><a data-p="privacy">Privacy</a><a data-p="memory">Memory</a><a id="tell">Feedback</a></div>
+  <div id="foot"><a data-p="why">Why Bubble</a><a data-p="privacy">Privacy</a><a data-p="memory">Memory</a><a href="/thesis.pdf" target="_blank" rel="noopener">My thesis</a><a id="tell">Feedback</a></div>
 </div>
 <div id="panel"><div class="in"><button class="close" id="pclose">Close</button><div id="pbody"></div></div></div>
 <script>window.BUBBLE_CONFIG = { relay: "https://bubble-relay.connectswapnil.workers.dev/" };</script>
