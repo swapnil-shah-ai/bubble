@@ -1,5 +1,7 @@
 # Bubble : a personal agent that lives on your device
 
+**Read the full thesis as a PDF : [Bubble thesis.pdf](Bubble%20thesis.pdf)** (20 pages, updated 16 Dec 2026)
+
 Swapnil Shah · December 2026 · Live at [bubble.connectswapnil.workers.dev](https://bubble.connectswapnil.workers.dev)
 
 ## Bubble in one page
