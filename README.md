@@ -1,6 +1,6 @@
 # Bubble : a personal agent that lives on your device
 
-**Read the full thesis as a PDF : [Bubble thesis.pdf](Bubble%20thesis.pdf)** (20 pages, updated 16 Dec 2026)
+**Read the full thesis as a PDF : [Bubble thesis.pdf](Bubble%20thesis.pdf)** (23 pages, updated 17 Dec 2026) · **What changed in each version : [CHANGELOG.md](CHANGELOG.md)**
 
 Swapnil Shah · December 2026 · Live at [bubble.connectswapnil.workers.dev](https://bubble.connectswapnil.workers.dev)
 
@@ -10,18 +10,16 @@ Bubble is a personal agent that runs on your own phone or laptop. You say what y
 
 The bet is simple. Every company will soon publish an agent for its service, the way every company once published a website. People will not want to talk to forty company agents. They will want one agent of their own that talks to all of them for them, remembers them and works only for them. Bubble is that agent, built so that it needs no server of its own to think.
 
-**What exists today :** a public version at [bubble.connectswapnil.workers.dev](https://bubble.connectswapnil.workers.dev) that returns live flights, buses, trains, product prices and restaurant dishes from four companies' agents. It understands English and Hinglish, follows up ("only boAt", "under 2000", "book 2") and remembers preferences on the device.
+**What exists today :** a public version at [bubble.connectswapnil.workers.dev](https://bubble.connectswapnil.workers.dev) that returns live flights, buses, trains, product prices, restaurant dishes, flats to rent or buy and new projects with their RERA check, from six companies' agents. For anything else it finds an open Indian agent that can answer and runs it through that agent's own form. It understands English and Hinglish, takes follow-ups on any answer ("only morning", "under 5000", "only boAt", "book 2") and remembers preferences on the device. Since 17 Dec 2026 it also completes requests: it books a restaurant table through IndiaRestros and a flight through FareEagle, sending your details only after you confirm them on your device.
 
-**What does not exist yet :** Bubble cannot finish a purchase. Every answer ends with a button that opens the exact page to pay on. The agents that could complete an order (Swiggy, Zomato, Cleartrip) only let apps they have approved connect. That is the gap this document is honest about.
+**What does not exist yet :** Bubble never takes payment: a booking ends on the company’s own page to pay, or with the restaurant confirming by email or WhatsApp. And the big vertical agents keep their booking tools closed. Swiggy, Zomato and Cleartrip publish agents but only let apps they have approved connect, so Bubble can book only with the smaller open ones. That is the gap this document is honest about.
 
 **Who built it :** Swapnil Shah, as a working experiment, with Claude writing the code. This document lays out the thesis, the architecture, every file, the evidence and the commercial model so that anyone can test it and push back.
 
 **What it looks like on an iPhone :** the first screen offers examples that are shown only when their vertical agent is answering. The second shows "kal pune se goa bus" followed by "night wali sleeper" : live night buses from Paytm Travel's agent, each with its price and a button to pick a seat.
 
-<p>
 <img src="docs/bubble-home.png" alt="Bubble's first screen on an iPhone" width="300">
 <img src="docs/bubble-results.png" alt="Live night buses from Pune to Goa, refined by a follow-up" width="300">
-</p>
 
 ## The problem : one app per task
 
@@ -32,26 +30,18 @@ Two open standards are changing this.
 - **MCP (Model Context Protocol) :** a company exposes its service as tools an agent can call, such as `search_flights` or `add_to_cart`. Think of it as a menu an agent can read and order from.
 - **A2A (Agent to Agent) :** a company's own agent accepts a task from another agent and returns a result, asking questions back when it needs to.
 
-With these, a **vertical agent** is a company's agent for its own service (Paytm Travel's agent for flights and buses). A **horizontal agent** is yours : it sits across all of them, understands you and decides which vertical agent to ask. Bubble is a horizontal agent.
+With these, a **vertical agent** is a company's agent for its own service (Paytm Travel's agent for flights and buses). A **horizontal agent** is yours : it sits across all of them, understands you and decides which vertical agent to ask. Bubble is a horizontal agent. Most vertical agents today are MCP servers: menus of tools that an agent calls. Their next step is A2A, where they take a goal and act on it. This document calls both vertical agents, because one grows into the other.
 
 ## How a request flows
 
-```mermaid
-flowchart LR
-  you([You ask]) --> guard
-  subgraph device [Bubble, on your device]
-    guard[Guard] --> understand[Understand] --> remember[Remember] --> route[Route]
-  end
-  route -- only what the job needs --> agents[Vertical agents<br/>over MCP or A2A]
-  relay[Relay, if a site blocks browsers<br/>forwards, stores nothing] -.- agents
-  agents --> results[Results checked, junk removed<br/>shown as cards, in the order you chose]
-  results --> today[Today : you finish on the company's page]
-  results --> tomorrow[Tomorrow : the vertical agent completes it<br/>after your yes, without opening any app]
+```
+You type ─▶ Bubble on your device: guard ─▶ understand ─▶ remember ─▶ route ─▶ the company's agent (MCP or A2A)
+                                                            └ live results checked on the device ─▶ you confirm ─▶ booked or paid on the company's page
 ```
 
 **Guard** refuses money transfers and instructions hidden inside messages, in code, before any model runs. **Understand** works out what you mean with the on-device model and code. **Remember** adds what you told it before, such as "veg only" or your home area. It shows you when it does. **Route** picks the vertical agent that can answer and sends it only the request, with nothing that identifies you.
 
-Today every answer ends on the company's own page, because no open vertical agent in India yet lets an outside agent complete an order. Tomorrow, when vertical agents accept a confirmed order from a horizontal agent, the last step happens inside Bubble after your explicit yes and no app is opened at all.
+Where a vertical agent accepts bookings from outside agents (IndiaRestros for tables, FareEagle for flights and hotels), Bubble now completes the request: it fills that agent’s own form from what you said, runs a dry run where the agent offers one, and sends only after your explicit yes. Payment still happens on the company's page. Where the agent is closed, the answer ends on the company's page. Tomorrow, when vertical agents accept a confirmed order from a horizontal agent, the last step happens inside Bubble after your explicit yes and no app is opened at all.
 
 ## The on-device model, explained simply
 
@@ -61,7 +51,7 @@ Bubble keeps a few example sentences for each kind of request ("cab to airport",
 
 **Why this instead of a chat model like the ones behind ChatGPT or Claude :**
 
-| | Chat model on a server | Chat model on the phone | Bubble's meaning model on the phone |
+|  | Chat model on a server | Chat model on the phone | Bubble's meaning model on the phone |
 | --- | --- | --- | --- |
 | Size | Not on the device | 0.4 to 5 GB | 0.3 GB |
 | Cost per message | Pay per message | Free | Free |
@@ -95,31 +85,32 @@ One honest limit : the companies' agents still rank the results they return. The
 
 ## Which vertical agents let Bubble in
 
-Open standards do not mean open doors. A December 2026 sweep of the registry, the directories and Indian company announcements found 38 Indian vertical agents. 14 answer anyone, 20 accept a user's own login, and 4 admit only apps they have approved. Bubble has hand-built code for 7 of them. For everything else, a fallback offers the open Indian agents whose descriptions match the request and runs one through its own input form, with read-only tools only: nothing that books, pays or sends.
+Open standards do not mean open doors. A December 2026 sweep of the registry, the directories and Indian company announcements found 38 Indian vertical agents: 14 answer anyone, 20 accept a user's own login and 4 admit only apps they have approved. Bubble has hand-built code for 6 of them. For everything else, a schema bridge offers the open Indian agents whose descriptions match the request and runs them from each agent's own description of its tools. Lookups run straight away; bookings, orders and callback requests run only after the user confirms; tools that move money or delete things never run.
 
 | Vertical agent | Access for outside agents | What Bubble gets today | Asked |
 | --- | --- | --- | --- |
 | Paytm Travel (MCP) | Open, no login | Live flights and buses with prices and booking links | Wrote 10 Dec 2026 for a hold-seat action and referral codes |
 | Yaanmitra (MCP) | Open, no login | Trains with seat status, plus bus, flight and cab fares on the route | Wrote 10 Dec 2026 for booking deep links |
 | CheapestInIndia (MCP) | Open, no login | Product prices across Indian stores | Wrote 10 Dec 2026 for an accessories flag and affiliate codes |
-| IndiaRestros (MCP) | Open, no login | Dishes and menu prices by area | Wrote 10 Dec 2026 for an order action |
-| Square Yards (MCP) | Open, no login | Flats to rent or buy, new and under-construction projects with RERA numbers, RERA completion dates, units booked and the median price from registered sale deeds. Bubble flags a rent below half the area's usual rent and a project past its RERA completion date | Not yet |
-| AVnester (MCP) | Open, no login | Stamp duty and registration estimates by state and city | Not yet |
+| IndiaRestros (MCP) | Open, no login | Dishes and menu prices by area; dine-in places and table booking requests, sent after the user confirms | Wrote 10 Dec 2026 for an order action |
 | Zerodha Kite (MCP) | User logs in once | Login works from Bubble; features not built | None needed |
 | Upstox (MCP) | User logs in once | Login works from Bubble; features not built | None needed |
 | Swiggy (MCP) | Approved apps only | Nothing yet | Applied 9 Dec 2026 |
 | Cleartrip (MCP) | Approved apps only | Nothing yet | No public partner contact found |
 | Zomato (MCP) | Personal use only, third-party apps not permitted | Nothing yet | Wrote 10 Dec 2026 asking to be considered despite the rule |
+| Square Yards (MCP) | Open, no login | Flats to rent or buy, new and under-construction projects with RERA numbers, RERA completion dates, units booked and the median price from registered sale deeds. Bubble flags rents below half the area's usual rent and projects past their RERA completion date | Not yet |
+| AVnester (MCP) | Open, no login | Stamp duty and registration estimates by state and city | Not yet |
+| 222 other open Indian agents (MCP) | Open, no login | Used through the schema bridge: IPO grey-market premiums, insurance policy clauses, pincodes, gold rates, panchang and more. 46 of them also take bookings, orders or callback requests, among them FareEagle (flights and hotels, booked end to end after a dry run), Do Bigha Zamin (property site visits) and MotorSingh (used-car callbacks) | Not applicable |
 | eCourtsIndia, India Property Register, IndiaCos (MCP and A2A) | User logs in; paid per call | Court cases by party, RERA projects by pincode, company records. Not used yet: Bubble keeps to free agents for now | Not applicable |
-| Uber, Ola, Rapido, IRCTC, NoBroker, MagicBricks, 99acres, Housing.com | No public agent | Bubble opens their app with the request filled in | Not applicable | Bubble opens their app with the trip filled in | Not applicable |
+| Uber, Ola, Rapido, IRCTC, NoBroker, MagicBricks, 99acres, Housing.com | No public agent | Bubble opens their app with the trip filled in | Not applicable |
 
-A few Indian data companies now publish A2A agent cards (IndiaInsurances, IndiaRestros, IndiaCos, India Property Register), but no consumer app does, so Bubble's first live A2A agents are global : AllRatesToday answers currency questions ("100 dollar in rupees") and What's Up In answers events in 75 cities abroad ("events in Dubai this weekend"). Bubble hands each one the goal in plain words and the agent decides how to answer.
+A few Indian data companies now publish A2A agent cards (IndiaInsurances, IndiaRestros, IndiaCos, India Property Register), but no consumer app does, so Bubble's first live A2A agents are global : AllRatesToday answers currency questions ("100 dollar in rupees") and What's Up In answers events in 75 cities abroad ("what's happening in Dubai this weekend"). Bubble hands each one the goal in plain words and that agent decides how to answer. Over MCP Bubble fills every field of a company's tool itself; over A2A it states the goal and the other agent works out the rest.
 
 ## The evidence : tests and numbers
 
 Every claim in this document rests on something that was run, not assumed. The numbers below are what came back.
 
-**How many agents exist.** Bubble read the full public MCP registry : 331,902 entries describing 85,676 distinct servers, of which 59,759 can be reached over the internet. A first pass found about 24,400 that answer without a login. A slower second pass over the 47,512 that failed the first is half done : of 23,482 checked, 10,788 answered openly after all and 6,364 need a user login, of which 5,071 let a new app register itself automatically. Bubble keeps its own searchable index because the registry's search only matches names. A full re-check on 15 Dec 2026 of 66,105 remote MCP servers (the whole registry plus the allagents.app directory) found 34,729 that answer without a login, 22,119 that need one and 9,257 that no longer respond; the index holds 33,915 distinct open servers. Bubble also keeps 1,866 public A2A agent cards from the A2A registry and allagents.app (`a2a_index.json`).
+**How many agents exist.** Bubble read the full public MCP registry : 331,902 entries describing 85,676 distinct servers, of which 59,759 can be reached over the internet. Bubble keeps its own searchable index because the registry's search only matches names. A full re-check on 15 Dec 2026 of 66,105 remote MCP servers (the whole registry plus the allagents.app directory) found 34,729 that answer without a login, 22,119 that need one and 9,257 that no longer respond; the index holds 33,915 distinct open servers. Bubble also keeps 1,866 public A2A agent cards.
 
 **How well Bubble understands.**
 
@@ -148,7 +139,7 @@ On iPhone a 1.1 GB chat model crashed the browser and a 0.4 GB one needed about 
 
 ## Architecture and files
 
-Bubble is a set of small parts with one job each, so that each can be tested and replaced on its own. The whole thing is plain JavaScript that runs in the browser, plus one tiny relay. All code is in this repository, in the folders below.
+Bubble is a set of small parts with one job each, so that each can be tested and replaced on its own. The whole thing is plain JavaScript that runs in the browser, plus one tiny relay. All code is published at [github.com/swapnil-shah-ai/bubble](https://github.com/swapnil-shah-ai/bubble), in the folders below.
 
 **The web app (`web/`), in the order a request passes through it :**
 
@@ -159,32 +150,31 @@ Bubble is a set of small parts with one job each, so that each can be tested and
 | `core.js` | The order of the blocks : guard, understand, refine, route, act, remember, reply |
 | `intent.js` | Understanding : combines the meaning model's choice with code that reads places, dates and follow-ups |
 | `classify.js` | Compares a message's 768 numbers with the example sentences and picks the closest kind of request |
-| `need_vectors.json`, `needs_examples.json` | The 207 example sentences across 19 kinds of request with their numbers |
+| `need_vectors.json`, `needs_examples.json` | The 223 example sentences across 20 kinds of request with their numbers |
 | `india.js` | Code knowledge of India : 50 plus cities, about 150 neighbourhoods, brands, Hinglish words, typo fixing |
 | `memory.js` | The three memories (conversation, habits, things you told it), stored only in the browser, viewable and erasable |
 | `route.js` | Which apps fit a request and the app links with your search filled in |
-| `flows.js` | Calls the vertical agents (travel, prices, dishes, rentals, property and RERA checks, stamp duty), checks and cleans their results and turns them into cards |
+| `flows.js` | Calls the vertical agents, checks and cleans their results and turns them into cards |
 | `agents.js` | The list of vertical agents and the one-time login flow (OAuth) for those that need it |
 | `bubble.js` | The MCP client and the guards against money moves and hidden instructions |
 | `a2a.js` | The A2A client for handing a task to another company's agent |
-| `a2aflows.js` | The live A2A flows : currency through AllRatesToday and events abroad through What's Up In |
-| `index.json` | Bubble's own index of 33,915 open MCP servers (re-checked 15 Dec 2026) |
-| `finder.js`, `finder.json` | The any-agent fallback : 222 open Indian agents with their descriptions, tool names and on-device model vectors. When Bubble has no built-in way, it matches the request by meaning (or by words if the model isn't downloaded), offers up to 3 agents, and runs one through that agent's own input form. Read-only tools only |
-| `a2a_index.json` | 1,866 public A2A agents with their agent card addresses |
 | `site.js`, `_headers` | Serves the site and the model file from Bubble's own address, with the security headers iPhone Safari needs |
+| a2aflows.js | The live A2A flows: currency through AllRatesToday and events abroad through What’s Up In |
+| finder.js, finder.json | The any-agent fallback: 222 open Indian agents with their tools and on-device model numbers, matched to a request and run through the agent’s own form, read-only tools only |
+| index.json, a2a\_index.json | Bubble’s tested index of 33,915 open MCP servers and 1,866 public A2A agent cards |
+| bridge.js, fieldmap.json | The schema bridge: builds each step from the agent’s own tool description, fills fields from what Bubble understood (fieldmap.json holds 285 field meanings across 85 agents, worked out with the on-device model), carries IDs from one answer into the next tool and runs a dry run before any booking. A new agent needs a data refresh, not code |
+| refine.js | Follow-ups for every answer from any agent: price, time of day, before or after a time, non-stop, a brand, cheapest or fastest, filtered on the device from the full result list |
 | `privacy.html` | The privacy notice under India's DPDP Act |
 
-**The relay (`relay/`) :** `worker.js` forwards a request to an approved vertical agent when that agent blocks calls from web pages. It accepts only addresses on its list (`hosts.js`, 5,555 hosts), passes only agent messages, limits each address to 120 calls a minute and stores nothing.
+**The relay (`relay/`) :** `worker.js` forwards a request to an approved vertical agent when that agent blocks calls from web pages. It accepts only addresses on its list (`hosts.js`, 25,548 hosts), passes only agent messages, limits each address to 120 calls a minute and stores nothing.
 
-**The tests (`tests/`) :** the 278 generated requests and the three held-out sets with their runner (`run300.mjs`), the generator (`gen300.mjs`), unit tests, a stand-in A2A agent (`a2a_mock.mjs`) and the browser test that drives the live site in iPhone, Android and desktop engines (`browser.mjs`).
+**The tests (`tests/`) :** the 278 generated requests and the three held-out sets with their runner (`run300.mjs`), the generator (`gen300.mjs`), unit tests for the agent finder (24 checks), the schema bridge (16, on FareEagle’s real answers) and follow-ups (15), a stand-in A2A agent and the browser test that drives the live site in iPhone, Android and desktop engines.
 
-**The tools (`tools/`) :** the scripts that read the MCP registry and re-check every server (`census_fetch.py`, `recheck.py`) and the scripts that compared the three meaning models and built the example numbers (`embcmp.py`, `embexport.py`).
+**The tools (`tools/`) :** the scripts that read the MCP registry and re-check every server, build the field map with the on-device model and mark which agents can act (`recheck.py`) and the scripts that compared the three meaning models and built the example numbers (`embcmp.py`, `embexport.py`).
 
 **The first prototype (`prototype/`) :** the original Python version (`bubble.py`, `agent.py`, `harness2.py`) that proved discovery and tool calls against the live registry before any interface existed. It also holds `modeltest.py`, which tested chat models on a laptop.
 
 Left out on purpose : access keys, logs, the 370 MB raw registry download and model files, which are downloaded from their publishers.
-
-**Run it yourself :** `cd web && node ../tests/serve.mjs` serves the app locally; `node ../tests/run300.mjs ../tests/india300.json` runs the understanding tests. Deployment uses Cloudflare Workers (`wrangler deploy` in `web/` and `relay/`).
 
 ## What building it taught
 
@@ -195,9 +185,11 @@ Each lesson below cost at least one failed version. The middle column is what ac
 | Lesson | What happened | What Bubble does now |
 | --- | --- | --- |
 | Who an agent can call is decided by business, not by code | Swiggy, Zomato and Cleartrip all publish MCP servers. All three refused Bubble's login request because only apps they have approved may connect | Partnerships come first; the code to connect is already written |
-| The open doors belong to companies that want demand | The four vertical agents open to anyone are mid-sized. The market leaders in food, cabs and rail are closed | Start with the open ones, show the demand, then approach the leaders |
+| The open doors belong to companies that want demand | The Indian vertical agents open to anyone are mid-sized. The market leaders in food, cabs and rail are closed | Start with the open ones, show the demand, then approach the leaders |
 | A registry is not a directory | 331,902 registry entries turned out to be 85,676 distinct servers, the registry search matches names only and many listed servers do not respond | Bubble keeps its own tested index of open servers, re-checked regularly (33,915 in Dec 2026) |
 | "Dead" often means "we gave up too early" | The first census marked Zomato and Paytm Travel as dead because our checker timed out. A slower re-check found 10,788 more open servers | Retry slowly before calling anything dead |
+| Listed is not usable | Bubble indexed thousands of open agents but the live app only called the ten it had code for, and Square Yards was missing because it is not in the official registry | Every directory is swept, not just the registry. Everyday needs get hand-built flows; everything else goes through a fallback that matches the request to an agent and runs that agent's own form |
+| Judgment beats listings | A rental search under ₹40,000 in Andheri West returned five flats, every one at less than half the area's usual rent, by Square Yards' own figures | Bubble checks each answer against the company's own data and says so plainly: rent against the area's usual rent, a project against its RERA completion date and registered deeds |
 
 **About the product**
 
@@ -221,6 +213,8 @@ Each lesson below cost at least one failed version. The middle column is what ac
 | Memory is three different things | A request about "office lunch" quietly set the user's office address | Conversation, habits and stated facts are kept apart; changing a fact needs an explicit "my office is" |
 | An agent's data quality becomes yours | Shopping results put a Rs 150 "iPhone 15" sticker next to the phone; some prices came in paise | Every result is sanity-checked and junk is removed before it is shown |
 | Separate parts keep cost and risk down | Guards, understanding, routing and memory each fail differently | Each is its own file with its own tests and adding a vertical agent is one line of data |
+| Read the schema, don’t write a parser | Every new agent seemed to need its own code: FareEagle’s booking runs search, then a fare lock, then the booking, each step needing an ID from the last | One bridge reads each tool’s own description, matches fields by meaning and carries IDs between steps, so new agents need a data refresh only |
+| Follow-ups belong on the device | “only morning” returned the same flights and “under 5000” was not understood, because each flow handled follow-ups its own way | The full list of every answer stays on the device and one filter serves all agents, with no new request sent |
 
 **About testing**
 
@@ -268,16 +262,18 @@ An enterprise Bubble would be one agent per employee that understands a request 
 
 Bubble is the opposite architecture. The thinking runs on the user's device and what Bubble learns stays there. That is the macro bet of this document : as agents become the way people get things done, the agent that holds a person's intent should belong to that person and not to a platform.
 
-Instinct and Hark are compared in detail below because their public record is the clearest. They already finish jobs Bubble cannot. They get past the closed doors the same way : by holding the user's accounts and driving websites on their own servers. Bubble takes the opposite bet.
+Instinct and Hark are compared in detail below because their public record is the clearest.
 
-| | Instinct | Hark | Bubble |
+Instinct and Hark are two of the most talked-about personal agents of 2026. They already finish jobs Bubble cannot. They get past the closed doors the same way : by holding the user's accounts and driving websites on their own servers. Bubble takes the opposite bet.
+
+|  | Instinct | Hark | Bubble |
 | --- | --- | --- | --- |
 | How it gets a job done | Connected accounts, stored credentials and a computer of its own ([Carly](https://www.usecarly.com/blog/what-is-instinct-ai/)) | A cloud agent that browses websites for you ([Sacra](https://sacra.com/c/hark/)) | Calls the companies' own agents over MCP and A2A |
 | Where the thinking happens | Its servers | Its servers, with its own models | The user's device |
 | What it holds about you | Access to messages, email, payments and travel data ([Cybernews](https://cybernews.com/ai-news/instinct-ai-agent-access-sold-ebay/)) | Persistent memory and a credentials vault it says even Hark cannot open ([TechRepublic](https://www.techrepublic.com/article/news-hark-pro-free-ai-assistant/)) | Nothing on a server; memory stays in the browser |
 | Price to the user | Invite only | Free, with tiers at $20 and $100 a month ([Aixploria](https://www.aixploria.com/en/hark-ai/)) | Free |
 | Money behind it | Valued at $10 billion ([Cybernews](https://cybernews.com/ai-news/instinct-ai-agent-access-sold-ebay/)) | $705 million raised at a $6 billion valuation ([Sacra](https://sacra.com/c/hark/)) | Self-funded experiment |
-| Finishes a purchase today | Yes | Yes | No |
+| Finishes a purchase today | Yes | Yes | Books with open vertical agents after the user confirms; payment on the company’s page |
 
 **Where they win :** they work today on any website, including the closed ones, because they act as the user. That is a real lead and Bubble does not match it.
 
@@ -304,15 +300,29 @@ These are the ways the thesis fails, stated plainly so that readers can argue wi
 | Commission bends the results | Users or vertical agents see ranking follow payment | The neutrality rule : disclosed rates, one rate per category, the user's order always |
 | No money for distribution | Usage stays at testers and readers of this document | Licensing to phone makers, operators and banks who already own distribution |
 
+## How Bubble evolved
+
+Each version below was tested on the live site before release. The code for every version from 1.4.0 is on GitHub, with the same list in CHANGELOG.md.
+
+| Version | Date | What it added |
+| --- | --- | --- |
+| 0.1 | Before Dec 2026 | One web address with a black command screen, the same on phone and laptop. It answered with app links only; the first tester said they could open those apps themselves. |
+| 0.2 to 1.3 | Before Dec 2026 | Built and tested privately; not recorded one by one. |
+| 1.4.0 | 10 Dec 2026 | First public release: the on-device meaning model, live flights and buses (Paytm Travel), trains (Yaanmitra), product prices (CheapestInIndia), dishes (IndiaRestros), memory kept on the device, the relay and the 278 generated test requests. |
+| 1.5.0 | 11 Dec 2026 | First live A2A agents: AllRatesToday for currency and What’s Up In for events abroad. A private count of daily opens that records nothing about the visitor. |
+| 1.7.0 | 15 Dec 2026 | Property: flats to rent or buy and new projects with their RERA check (Square Yards), a warning when rents are suspiciously low, stamp duty (AVnester), 28 more Indian agents. Registry re-checked: 66,105 MCP servers, 33,915 open. |
+| 1.8.0 | 15 Dec 2026 | Any-agent fallback: matches 222 open Indian agents by meaning on the device and runs one through its own form, lookups only. On 16 Dec this thesis was published on the site and GitHub. |
+| 1.9.0 | 17 Dec 2026 | Bubble completes requests: table booking through IndiaRestros, and any open agent’s booking, order or callback tool, sent only after the user confirms. Money and delete tools never run. |
+| 1.10.0 | 17 Dec 2026 | The schema bridge: steps built from each agent’s own tool description, fields matched by meaning, IDs carried between steps, a dry run before any booking. FareEagle flight booking works end to end. |
+| 1.11.0 | 17 Dec 2026 | Follow-ups for every answer from any agent (“only morning”, “under 5000”, “non-stop”, “only boAt”, “fastest”), filtered on the device. |
+
 ## Sources
 
 - Bubble, live : [bubble.connectswapnil.workers.dev](https://bubble.connectswapnil.workers.dev)
+- Bubble, code and this document : [github.com/swapnil-shah-ai/bubble](https://github.com/swapnil-shah-ai/bubble)
 - MCP registry read for the census : [registry.modelcontextprotocol.io](https://registry.modelcontextprotocol.io)
 - Swiggy Builders access rules : [mcp.swiggy.com/builders](https://mcp.swiggy.com/builders/docs/operate/access/)
 - Zomato MCP access terms : [ecommerceguide.com](https://ecommerceguide.com/mcp/zomato-mcp-server/)
-- Muse and Dots launches : [incrypted.com](https://incrypted.com/?p=401494)
 - Instinct : [usecarly.com](https://www.usecarly.com/blog/what-is-instinct-ai/), [cybernews.com](https://cybernews.com/ai-news/instinct-ai-agent-access-sold-ebay/), [vellum.ai](https://www.vellum.ai/blog/official-instinct-breakdown)
 - Hark : [sacra.com](https://sacra.com/c/hark/), [techrepublic.com](https://www.techrepublic.com/article/news-hark-pro-free-ai-assistant/), [aixploria.com](https://www.aixploria.com/en/hark-ai/)
 - Model used for understanding : [EmbeddingGemma 300M](https://huggingface.co/ggml-org/embeddinggemma-300M-GGUF), run in the browser with [wllama](https://github.com/ngxson/wllama)
-
-Feedback, challenges and "this is wrong" are welcome : open an issue or write to connectswapnil@gmail.com.
