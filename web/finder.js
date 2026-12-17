@@ -125,12 +125,12 @@ export function prefill(schema, q, form = {}, today = new Date()) {
 }
 
 // Turn what came back into cards when it is a list, otherwise short readable text.
-export function shape(raw) {
+export function shape(raw, max = 6) {
   let j = raw; if (typeof raw === "string") { try { j = JSON.parse(raw); } catch { return {text: raw.replace(/\s+\n/g, "\n").slice(0, 1200), items: []}; } }
   const arr = (function find(o, d = 0) { if (Array.isArray(o) && o.length && typeof o[0] === "object") return o; if (o && typeof o === "object" && d < 4) for (const v of Object.values(o)) { const r = find(v, d + 1); if (r) return r; } return null; })(j);
   if (!arr) return {text: JSON.stringify(j, null, 1).replace(/[{}"\[\],]/g, "").replace(/\n\s*\n/g, "\n").trim().slice(0, 1200), items: []};
   const pick = (o, re) => { for (const [k, v] of Object.entries(o)) if (re.test(k) && v != null && typeof v !== "object" && String(v).length) return v; };
-  const items = arr.slice(0, 6).map(o => {
+  const items = arr.slice(0, max).map(o => {
     const title = pick(o, /^(name|title|label|product_?name|projectname|heading|display_?name)$/i) ?? Object.values(o).find(v => typeof v === "string" && v.length < 80) ?? "Result";
     const price = pick(o, /price|cost|fare|rate|amount|value/i), url = pick(o, /url|link|href/i);
     const label = k => k.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").toLowerCase();
@@ -138,7 +138,8 @@ export function shape(raw) {
       .map(([k, v]) => typeof v === "number" || String(v).length < 4 ? `${label(k)} ${v}` : v);
     return {raw: o, text: [title, ...sub].join(" · "), price: price != null ? (typeof price === "number" ? "₹" + price.toLocaleString("en-IN") : String(price)) : "", act: /^https?:\/\//.test(String(url || "")) ? {label: "Open", url: String(url)} : null};
   });
-  return {items, text: arr.length > 6 ? `Showing 6 of ${arr.length}.` : ""};
+  return {items, text: arr.length > max ? `Showing ${max} of ${arr.length}.` : ""};
 }
 
+export const shapeAll = raw => shape(raw, 60).items;
 export const agentFor = x => new Agent({id: "finder:" + x.u, name: x.n, url: x.u, login: false, relay: !x.p});

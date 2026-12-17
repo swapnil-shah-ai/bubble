@@ -7,6 +7,7 @@ import * as AG from "./agents.js";
 import * as F from "./flows.js";
 import * as FD from "./finder.js";
 import * as B from "./bridge.js";
+import * as R from "./refine.js";
 
 const CFG = Object.assign({relay: ""}, window.BUBBLE_CONFIG || {});
 const WASM = {default: "./vendor/wllama/wasm/wllama.wasm"};
@@ -63,12 +64,25 @@ function trace(r, L, ms) {
   bits.push(`answer in ${(ms / 1000).toFixed(1)} s`, "nothing stored on Bubble's servers");
   say("How Bubble did this: " + bits.join(" · "), "trace");
 }
+// ---- every answer's full list stays on this device so any follow-up can filter it (refine.js), whichever agent it came from
+const SHOW = 6; let pool = {items: [], render: card, title: "", by: "", r: null};
+function setPool(items, render, title, by) { pool = {items: items || [], render: render || card, title: title || "", by: by || "", r: null}; }
+function showRefined(q, rf) {
+  const r = pool.r ? {...pool.r, ...rf, words: [...new Set([...(pool.r.words || []), ...rf.words])], not: [...new Set([...(pool.r.not || []), ...rf.not])]} : rf;
+  const got = R.apply(pool.items, r), what = R.describe(r);
+  if (!got.length) { const prices = pool.items.map(i => +String(i.price || "").replace(/[^\d.]/g, "")).filter(Boolean);
+    say(`None of the ${pool.items.length} results${pool.by ? " from " + pool.by : ""} match ${what}.${rf.max != null && prices.length ? ` Lowest is ₹${Math.min(...prices).toLocaleString("en-IN")}.` : ""} Say another filter, or ask afresh.`, "bot"); return; }
+  pool.r = r; out.appendChild(el("div", "rtitle", `${pool.title ? pool.title.replace(/ - cheapest first.*$| - \d+ found.*$/, "") + " · " : ""}${what} - ${got.length} of ${pool.items.length}`));
+  const shown = got.slice(0, SHOW); for (const it of shown) out.appendChild(pool.render(it)); lastItems = shown.filter(x => x.act || x.raw);
+  say(`How Bubble did this: filtered the last answer on this device · ${pool.items.length} results checked · no new request sent to anyone${got.length > SHOW ? ` · showing ${SHOW} of ${got.length}` : ""}`, "trace"); scroll();
+}
 function showLive(r, ms) {
-  const L = r.live; lastItems = (L.items || []).filter(x => x.act);
+  const L = r.live; setPool(L.items, card, L.title, L.by); const shown = (L.items || []).slice(0, SHOW); lastItems = shown.filter(x => x.act);
   if (r.form?.memUsed?.length) say("Using: " + r.form.memUsed.join(", "), "using");
   if (L.title) out.appendChild(el("div", "rtitle", L.title));
   if (L.text) say(L.text, "bot");
-  for (const it of L.items || []) out.appendChild(card(it));
+  for (const it of shown) out.appendChild(card(it));
+  if ((L.items || []).length > SHOW) say(`Showing ${SHOW} of ${L.items.length}. Narrow it down: 'only morning', 'under 5000', 'non-stop', 'fastest'.`, "dim");
   if (L.note) say(L.note, "dim");
   if (L.items?.length) trace(r, L, ms);
   if (lastItems.length > 1) say(L.kind === "property" ? "Say 'open 2' to see one on the listing site." : "Say 'book 2' or 'cheapest' to pick one.", "dim");
@@ -132,6 +146,9 @@ async function handle(q) {
     if (it.act?.url) d.appendChild(el("br")), d.appendChild(link(it.act.label, it.act.url));
     return;
   }
+  const rf = pool.items.length ? R.parse(q) : null;
+  if (rf) { showRefined(q, rf); return; }
+  setPool([]);   // a new request: old results can no longer be filtered
   const my = ++current; window.__busy++;
   const prev = lock; let release; lock = new Promise(r => release = r); await prev;
   const status = say("Understanding…", "dim"), t0 = performance.now(); let shown = false;
@@ -243,10 +260,13 @@ function showStep(ag, who, raw, ctx, t, after) {
   const json = (() => { try { return JSON.parse(raw); } catch { return raw; } })(), tools = ag.list || [], res = FD.shape(raw);
   const rows = res.items.map(it => ({it, nx: it.raw ? B.nextTools(tools, json, it.raw) : []}));
   const useful = rows.some(r => r.nx.length || r.it.price || r.it.act);
-  if (useful) for (const {it, nx} of rows) { const c = card(it);
+  const render = it => { const c = card(it), nx = it.raw ? B.nextTools(tools, json, it.raw) : [];
     if (nx.length) button(c.querySelector(".side"), FD.kind(nx[0]) === "act" ? "Book" : "Pick", () => stepForm(ag, who, nx[0], {...ctx, party: partyCarry(ctx).adults, carry: {...B.carryFrom(json, it.raw), ...partyCarry(ctx, json)}}, c));
-    out.appendChild(c); }
-  const sum = useful ? res.text : summary(json) || res.text; if (sum) say(sum, useful ? "dim" : "bot");
+    return c; };
+  if (useful) { const all = FD.shapeAll ? FD.shapeAll(raw) : res.items; setPool(all, render, `${who.name} results`, who.name);
+    for (const it of all.slice(0, SHOW)) out.appendChild(render(it)); lastItems = all.slice(0, SHOW).filter(x => x.act || x.raw);
+    if (all.length > SHOW) say(`Showing ${SHOW} of ${all.length}. Narrow it down: 'only morning', 'under 5000', 'cheapest'.`, "dim"); }
+  const sum = useful ? "" : summary(json) || res.text; if (sum) say(sum, "bot");
   const nxt = B.nextTools(tools, json, null).filter(x => x.name !== t.name).slice(0, 2);
   if (nxt.length) { const d = say("Next:", "dim"); for (const n of nxt) button(d, `${FD.kind(n) === "act" ? "✋ " : ""}${n.title || n.name.replace(/_/g, " ")}`, () => stepForm(ag, who, n, {...ctx, party: partyCarry(ctx, json).adults, carry: {...B.carryFrom(json), ...partyCarry(ctx, json)}}, d)); }
   resultButtons(raw, who.name); scroll();

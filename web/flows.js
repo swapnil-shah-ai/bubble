@@ -49,7 +49,7 @@ async function travel(need, f, q, log, opts = {}) {
     const list = [...(r.flights || []), ...(r.moreFlights || [])], seen = new Set(), items = [];
     for (const x of list.sort((p, q) => p.price - q.price)) { const k = x.flightNumber; if (seen.has(k)) continue; seen.add(k);
       items.push({text: `${x.airline} ${x.flightNumber} · ${x.departTime}→${x.arriveTime} · ${x.duration}${x.stops ? ` · ${x.stops} stop` : " · non-stop"}`, price: rupee(x.price),
-        act: {label: "Book", url: x.bookingUrl}}); if (items.length >= 6) break; }
+        act: {label: "Book", url: x.bookingUrl}}); if (items.length >= 40) break; }
     const fastest = list.reduce((b, x) => !b || x.durationMinutes < b.durationMinutes ? x : b, null);
     const _st = {checked: list.length};
     return {stats: _st, by: a.name, title: `Flights ${city(from)} → ${city(to)}, ${nice(date)} - cheapest first (live from ${a.name})${f.from ? "" : opts.homeNote || ""}`, items,
@@ -61,7 +61,7 @@ async function travel(need, f, q, log, opts = {}) {
     const all = [...(r.buses || []), ...(r.moreBuses || [])];
     const night = /\b(raat|night|overnight)\b/i.test(q), morning = /\b(subah|morning)\b/i.test(q);
     const pick = all.filter(x => { const h = parseInt(x.departTime); return night ? (h >= 18 || h < 2) : morning ? (h >= 5 && h < 12) : true; });
-    const items = (pick.length ? pick : all).slice(0, 6).map(x => ({text: `${x.operator} · ${x.busType} · ${x.departTime}→${x.arriveTime} · ${x.duration}${x.rating ? ` · ★${x.rating}` : ""}${x.seatsLeft ? ` · ${x.seatsLeft} seats left` : ""}`,
+    const items = (pick.length ? pick : all).slice(0, 40).map(x => ({text: `${x.operator} · ${x.busType} · ${x.departTime}→${x.arriveTime} · ${x.duration}${x.rating ? ` · ★${x.rating}` : ""}${x.seatsLeft ? ` · ${x.seatsLeft} seats left` : ""}`,
       price: rupee(x.price), act: {label: "Pick seat", url: x.bookingUrl}}));
     const cheap = all.reduce((b, x) => !b || x.price < b.price ? x : b, null);
     return {stats: {checked: r.totalBeforeFilter || all.length}, by: a.name, title: `Buses ${city(from)} → ${city(to)}, ${nice(date)}${night ? " (night)" : ""}${f.from ? "" : opts.homeNote || ""} - ${all.length ? (r.totalBeforeFilter || all.length) + " found" : "none found"} (live from ${a.name})`, items,
@@ -158,7 +158,7 @@ async function trains(f, q, log, o) {
     const tr0 = (r.modes || []).find(m => m.mode === "train"); if (tr0 && tr0.options.every(left)) { date = tripDate("tomorrow"); r = await ag.call("compare_trip", {from: cityOf(from), to: cityOf(to), date}); rolled = true; } }
   if (typeof r === "string") return {text: `Yaanmitra didn't know ${cityOf(from)} or ${cityOf(to)} - try the city name (e.g. Mumbai, not Borivali).`, items: []};
   const tr = (r.modes || []).find(m => m.mode === "train"), other = (r.modes || []).filter(m => m.mode !== "train" && m.priceFrom).map(m => `${m.mode} from ${rupee(m.priceFrom)}`);
-  const items = (tr?.options || []).filter(x => !left(x)).slice(0, 6).map(x => ({text: `${x.title} · ${hm(x.depart)}→${hm(x.arrive)} · ${dur(x.durationMin)}${x.priceNote ? " · " + x.priceNote : ""}`, price: rupee(x.price),
+  const items = (tr?.options || []).filter(x => !left(x)).slice(0, 40).map(x => ({text: `${x.title} · ${hm(x.depart)}→${hm(x.arrive)} · ${dur(x.durationMin)}${x.priceNote ? " · " + x.priceNote : ""}`, price: rupee(x.price),
     act: {label: "Book", url: x.bookingLinks?.[0]?.url || x.source?.url}}));
   return {by: "Yaanmitra", title: `Trains ${cityOf(from)} → ${cityOf(to)}, ${nice(date)}${tr ? ` - ${tr.count} found` : " - none found"} (seat status live${r.data === "snapshot" ? ", checked recently" : ""})${f.from ? "" : o.homeNote || ""}`, items,
     note: `${rolled ? "Today's trains have left, so these are tomorrow's. " : ""}WL = waitlist, AVL = seats available. Other ways: ${other.join(", ")}.`, stats: {checked: tr?.count || 0}};
@@ -178,7 +178,7 @@ async function dishes(f, q, opts) {
   if (!(r.results || []).length && args.locality) { delete args.locality; r = await ag.call("search_dishes", args); }
   const seen = {}, items = [];
   for (const d of r.results || []) { if ((seen[d.rid] = (seen[d.rid] || 0) + 1) > 2) continue;
-    items.push({text: `${d.name} · ${d.r_name}, ${d.locality}`, price: rupee(d.price), veg: d.veg, act: {label: "Order", url: `https://www.swiggy.com/search?query=${encodeURIComponent(d.r_name)}`, menu: d.restaurant_url}}); if (items.length >= 6) break; }
+    items.push({text: `${d.name} · ${d.r_name}, ${d.locality}`, price: rupee(d.price), veg: d.veg, act: {label: "Order", url: `https://www.swiggy.com/search?query=${encodeURIComponent(d.r_name)}`, menu: d.restaurant_url}}); if (items.length >= 30) break; }
   return {stats: {checked: (r.results || []).length}, by: "IndiaRestros", title: `${want} near ${place ? city(place) : "you"} - real menu prices (IndiaRestros)`, items,
     note: items.length ? "Prices are from the restaurants' own menus. Order opens that restaurant on Swiggy, where you pay." : ""};
 }
@@ -197,7 +197,7 @@ async function tables(f, q, opts) {
   let r = await ag.call("search_restaurants", args);
   if (!(r.results || []).length && args.locality) { delete args.locality; r = await ag.call("search_restaurants", args); }
   const dine = (r.results || []).filter(x => x.service?.dine_in !== false && !x.service?.delivery_only && !/cloud-kitchen|bakery|sweets|food-court|kiosk/.test(x.kind || ""));
-  const items = dine.slice(0, 6).map(x => ({text: `${x.name} · ${x.locality}${x.cuisines?.length ? " · " + x.cuisines.slice(0, 2).join(", ") : ""}${x.open_now === false ? " · closed now" : ""}`,
+  const items = dine.slice(0, 30).map(x => ({text: `${x.name} · ${x.locality}${x.cuisines?.length ? " · " + x.cuisines.slice(0, 2).join(", ") : ""}${x.open_now === false ? " · closed now" : ""}`,
     price: x.cost_for_two ? `₹${x.cost_for_two} for two` : "", act: {label: "Book table", url: x.url, book: {rid: x.id, name: x.name}}}));
   return {stats: {checked: (r.results || []).length}, by: "IndiaRestros", title: `Places with tables${want ? " for " + want : ""} near ${place ? city(place) : "you"} (IndiaRestros)`, items,
     note: items.length ? "Book table sends your request straight to the restaurant through IndiaRestros, 0% commission. You check every detail before it goes." : "No dine-in places found there. Try another area."};
@@ -218,7 +218,7 @@ async function shop(f, q, opts) {
   if (args.max_price && !over) good = good.filter(p => p.price <= args.max_price);
   const top = Math.max(0, ...good.map(p => p.price)); good = good.filter(p => p.price >= Math.max(top * 0.2, over ? 0 : lo));   // drop ₹150 "iPhone 15" stickers next to ₹70,000 phones
   if (!good.length) return {by: "CheapestInIndia", text: `Couldn't find a genuine "${want}"${args.max_price ? " under " + rupee(args.max_price) : ""} in Indian stores right now. Try different words or a higher budget.`, items: [], ask: true};
-  const items = good.sort((a, b) => a.price - b.price).slice(0, 6).map(p => ({text: `${p.title} · ${p.store.replace(/\.(com|in)$/, "")}${p.discountPercent ? ` · ${p.discountPercent}% off MRP` : ""}${p.lowestPrice && p.lowestPrice < p.price ? ` · lowest seen ${rupee(p.lowestPrice)}` : ""}`, price: rupee(p.price), act: {label: "Buy", url: p.productUrl}}));
+  const items = good.sort((a, b) => a.price - b.price).slice(0, 40).map(p => ({text: `${p.title} · ${p.store.replace(/\.(com|in)$/, "")}${p.discountPercent ? ` · ${p.discountPercent}% off MRP` : ""}${p.lowestPrice && p.lowestPrice < p.price ? ` · lowest seen ${rupee(p.lowestPrice)}` : ""}`, price: rupee(p.price), act: {label: "Buy", url: p.productUrl}}));
   return {stats: {checked: r.total || list.length, removed: list.length - good.length}, by: "CheapestInIndia", title: `${want} - live prices across Indian stores (CheapestInIndia)`, items, note: (over ? over + " " : "") + (r.total ? `Sorted by relevance from ${r.total} listings. Tap Buy to open the store with this product.` : "")};
 }
 
@@ -335,7 +335,7 @@ async function property(f, q, opts) {
   const r = await ag.call("search_resale_listings", args);
   const list = (r?.data?.combined_listings || []).filter(x => x.listing_type === "resale" && x.sale_rent_value > 0 && (!area || (x.sublocalityname || "").toLowerCase().includes(area.toLowerCase().split(" ")[0])));
   if (!list.length) return {by: "Square Yards", text: `Square Yards has no ${a.unit || "homes"} for sale${area ? " in " + area : " in " + c}${a.max ? " under " + inr(a.max) : ""} right now. Try a nearby area, a higher budget, or "new projects in ${area || c}".`, items: [], ask: true};
-  const items = list.sort((x, y) => x.sale_rent_value - y.sale_rent_value).slice(0, 6).map(x => ({text: `${x.unittype || ""} ${(x.propertytype || "").toLowerCase()} · ${x.projectname || ""} · ${x.sublocalityname} · ${x.atreainsqft_value} sq ft · ${String(x.possession_status || "").toLowerCase()} · ₹${Math.round(x.sale_rent_value / x.atreainsqft_value).toLocaleString("en-IN")}/sq ft`.replace(/ · (?= · )/g, ""),
+  const items = list.sort((x, y) => x.sale_rent_value - y.sale_rent_value).slice(0, 40).map(x => ({text: `${x.unittype || ""} ${(x.propertytype || "").toLowerCase()} · ${x.projectname || ""} · ${x.sublocalityname} · ${x.atreainsqft_value} sq ft · ${String(x.possession_status || "").toLowerCase()} · ₹${Math.round(x.sale_rent_value / x.atreainsqft_value).toLocaleString("en-IN")}/sq ft`.replace(/ · (?= · )/g, ""),
     price: inr(x.sale_rent_value), act: {label: "View", url: x.property_url}}));
   return {kind: "property", stats: {checked: list.length}, by: "Square Yards", title: `${a.unit || "Homes"} for sale in ${area || c}${a.max ? " under " + inr(a.max) : ""} - live from Square Yards`, items,
     note: `Cheapest first. Ask "check <project name>" for its RERA number, completion date and what buyers actually registered.`};

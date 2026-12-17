@@ -10,7 +10,7 @@ const HI_ITEM = {doodh: "milk", dudh: "milk", anda: "eggs", ande: "eggs", sabzi:
 // Spans people use for places that are not in any list: "from borivali mcd", "near inorbit mall", "to goregaon sports club"
 export function placeSpans(q) {
   const t = " " + q.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ") + " ";
-  const stopAt = "(?= (?:to|tak|se|from|near|at|in|for|on|by|today|tomorrow|tonight|anytime|asap|jaldi|please|pls|kal|aaj|aj|abhi|now|under|below|next|this|coming|monday|tuesday|wednesday|thursday|friday|saturday|sunday|parso|raat|subah|night|morning|evening|at\\s+\\d|\\d+\\s*(?:am|pm|baje))\\b| $)";
+  const stopAt = "(?= (?:to|tak|se|from|near|at|in|for|on|by|today|tomorrow|tonight|anytime|asap|jaldi|please|pls|kal|aaj|aj|abhi|now|under|below|next|this|coming|monday|tuesday|wednesday|thursday|friday|saturday|sunday|parso|raat|subah|night|morning|evening|at\\s+\\d|\\d+\\s*(?:am|pm|baje)|\\d{1,2}(?:st|nd|rd|th)?\\s*(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\s+\\d{1,2})\\b| $)";
   const out = [];
   for (const re of [new RegExp(` (?:from|frm) (.+?)${stopAt}`, "g"), new RegExp(` (?:to|till) (.+?)${stopAt}`, "g"), new RegExp(` (?:near|nr|opp|opposite|behind|at|in|ke paas) (.+?)${stopAt}`, "g"),
                     new RegExp(` ([a-z][a-z ]{2,30}?) se (.+?)${stopAt}`, "g")])
