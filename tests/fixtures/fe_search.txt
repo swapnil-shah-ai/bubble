@@ -1,0 +1,95 @@
+{
+  "route": "Mumbai to Goa",
+  "date": "2026-12-24",
+  "trip_type": "oneway",
+  "cabin_class": "Economy",
+  "passengers": {
+    "adults": 2,
+    "children": 0,
+    "infants": 0
+  },
+  "total_found": 5,
+  "flights": [
+    {
+      "airline": "Air India",
+      "flight_number": "AI603",
+      "departure": "05:10 from BOM",
+      "arrival": "06:20 at GOI",
+      "duration": "1h 10m",
+      "stops": 0,
+      "price": "₹20,173",
+      "price_inr": 20173,
+      "refundable": true,
+      "baggage": "15 KG",
+      "booking_token": "BT-FIXTURE"
+    },
+    {
+      "airline": "StarAir",
+      "flight_number": "S5610",
+      "departure": "20:15 from BOM",
+      "arrival": "21:20 at GOX",
+      "duration": "1h 5m",
+      "stops": 0,
+      "price": "₹21,000",
+      "price_inr": 21000,
+      "refundable": true,
+      "baggage": "15 KG",
+      "booking_token": "BT-FIXTURE"
+    },
+    {
+      "airline": "IndiGo",
+      "flight_number": "6E2268",
+      "departure": "23:25 from BOM",
+      "arrival": "00:40 at GOI",
+      "duration": "1h 15m",
+      "stops": 0,
+      "price": "₹22,044",
+      "price_inr": 22044,
+      "refundable": true,
+      "baggage": "15 KG",
+      "booking_token": "BT-FIXTURE"
+    },
+    {
+      "airline": "Air India Express",
+      "flight_number": "IX1051",
+      "departure": "20:35 from BOM",
+      "arrival": "22:00 at GOI",
+      "duration": "1h 25m",
+      "stops": 0,
+      "price": "₹25,129",
+      "price_inr": 25129,
+      "refundable": true,
+      "baggage": "15 KG",
+      "booking_token": "BT-FIXTURE"
+    },
+    {
+      "airline": "Akasa Air",
+      "flight_number": "QP1107",
+      "departure": "17:00 from BOM",
+      "arrival": "18:25 at GOX",
+      "duration": "1h 25m",
+      "stops": 0,
+      "price": "₹28,130",
+      "price_inr": 28130,
+      "refundable": true,
+      "baggage": "15 KG",
+      "booking_token": "BT-FIXTURE"
+    }
+  ],
+  "search_page": "https://www.fareeagle.com/flight-results.php?from_code=BOM&to_code=GOI&from=Mumbai&to=Goa&departure=2026-12-24&adults=2&trip_type=oneway",
+  "expires_note": "Booking tokens expire in 15 minutes.",
+  "ambiguous_destination": {
+    "resolved_code": "GOI",
+    "city": "Goa",
+    "note": "Multiple airports share the city name \"Goa\". Defaulted to most popular. If the traveller meant a different airport, ask them to confirm before booking.",
+    "alternatives": [
+      {
+        "code": "GOX",
+        "name": "Mopa Airport India",
+        "city": "Goa",
+        "country": "IN",
+        "is_popular": 1
+      }
+    ]
+  }
+}

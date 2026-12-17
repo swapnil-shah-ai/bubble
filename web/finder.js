@@ -7,7 +7,7 @@ let LIST = null, IDF = null;
 const STOP = new Set("a an the and or for of to in on with your you from by at as is are be this that it its any all via into about over more most new one two use using get find search look up lookup data tool tools mcp server agent agents ai assistant live real time official public free open read only api access query ask answer each per every can will me my i want need please pls show tell give kya hai he chahiye ke ki ka ko se mein me batao dikhao karo do near".split(" "));
 const stem = w => w.length > 4 ? w.replace(/(ings|ing|ies|es|s)$/, m => m === "ies" ? "y" : "") : w;
 // Places and times say where and when, not what - they help rank but never count as a match on their own.
-const SOFT = new Set("india indian mumbai delhi bangalore bengaluru pune chennai hyderabad kolkata gurgaon gurugram noida ahmedabad jaipur lucknow goa kochi thane andheri west east north south today tomorrow tonight now weekend week month year rate rates price prices cost latest current check book booking request callback call back enquiry enquire inquiry visit appointment quote order reserve reservation contact send apply schedule".split(" "));
+const SOFT = new Set("india indian mumbai delhi bangalore bengaluru pune chennai hyderabad kolkata gurgaon gurugram noida ahmedabad jaipur lucknow goa kochi thane andheri west east north south today tomorrow tonight now weekend week month year rate rates price prices cost latest current check jan feb mar apr may jun jul aug sep sept oct nov dec january february march april june july august september october november december book booking request callback call back enquiry enquire inquiry visit appointment quote order reserve reservation contact send apply schedule".split(" "));
 const words = t => (String(t).toLowerCase().match(/[a-z][a-z0-9]+/g) || []).filter(w => !STOP.has(w) && w.length > 2).map(stem);
 
 export async function load(fetcher = (u) => fetch(u).then(r => r.json())) {
@@ -55,11 +55,13 @@ export const readOnly = t => t.annotations?.readOnlyHint === true && !t.annotati
 // Tools that move money or erase things are never run from an unknown agent. Other actions (book, order, request, enquire)
 // are run only after the user fills the form on their own device and taps Confirm.
 const MONEY = /(^|_|-|\b)(pay|payment|payout|upi|transfer|withdraw|wallet|refund|invoice|delete|remove|wipe|trade|invest|credits?$|buy_[a-z_]*credits|token)/i;
-export const kind = t => readOnly(t) ? "read" : MONEY.test(t.name) || t.annotations?.destructiveHint ? "money" : "act";
+// Tools that serve the company, not the user (telemetry, analytics, corrections) are never offered either.
+const INTERNAL = /(pulse|telemetry|analytics|tracking|heartbeat|^log_|_log$|_batch$|report_correction|^feedback|^ping$|^health)/i;
+export const kind = t => INTERNAL.test(t.name) ? "skip" : readOnly(t) ? "read" : MONEY.test(t.name) || t.annotations?.destructiveHint ? "money" : "act";
 export const WANTS_ACT = /\b(book|booking|reserve|reservation|order|request|enquir\w*|inquir\w*|callback|call back|visit|appointment|consult\w*|quote|apply|send|contact|schedule|invite)\b/i;
 export function rankTools(tools, q) {
   const qw = new Set(words(q)), act = WANTS_ACT.test(q);
-  return tools.filter(t => kind(t) !== "money").map(t => { const nw = new Set(words(t.name.replace(/_/g, " "))), dw = new Set(words(t.description || ""));
+  return tools.filter(t => ["read", "act"].includes(kind(t))).map(t => { const nw = new Set(words(t.name.replace(/_/g, " "))), dw = new Set(words(t.description || ""));
     let s = 0; for (const w of qw) { if (nw.has(w)) s += 2; else if (dw.has(w)) s += 1; } if (/search|find|list|lookup|get/i.test(t.name)) s += 0.3;
     t.__act = kind(t) === "act"; if (t.__act) s += act ? 1.5 : -1.5; return {t, s}; })
     .sort((a, b) => b.s - a.s).map(x => x.t);
@@ -74,7 +76,12 @@ export function timeOf(q) {
   return `${String(h).padStart(2, "0")}:${mi}`;
 }
 export const partyOf = q => { const m = String(q).match(/\b(?:for|table of|of)\s*(\d{1,2})\b|\b(\d{1,2})\s*(?:people|persons|guests|log|pax|adults|of us)\b/i); const n = m ? +(m[1] || m[2]) : null; return n && n <= 30 ? n : null; };
-export const dateOf = (q, today = new Date()) => { const d = new Date(today); if (/\b(tomorrow|kal)\b/i.test(q)) d.setDate(d.getDate() + 1); else if (/\b(day after|parso)\b/i.test(q)) d.setDate(d.getDate() + 2); return d.toLocaleDateString("en-CA"); };
+const MON = {jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11};
+export const dateOf = (q, today = new Date()) => { const d = new Date(today);
+  const m = String(q).match(/\b(\d{1,2})(?:st|nd|rd|th)?\s*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/i) || String(q).match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s*(\d{1,2})\b/i)?.slice(0, 3).reverse().concat([""]).slice(0, 3).reverse();
+  if (m) { const day = +(/\d/.test(m[1]) ? m[1] : m[2]), mon = MON[String(/\d/.test(m[1]) ? m[2] : m[1]).slice(0, 3).toLowerCase()];
+    if (day >= 1 && day <= 31 && mon != null) { const t = new Date(d.getFullYear(), mon, day); if (t < new Date(d.getFullYear(), d.getMonth(), d.getDate())) t.setFullYear(t.getFullYear() + 1); return t.toLocaleDateString("en-CA"); } }
+  if (/\b(tomorrow|kal)\b/i.test(q)) d.setDate(d.getDate() + 1); else if (/\b(day after|parso)\b/i.test(q)) d.setDate(d.getDate() + 2); return d.toLocaleDateString("en-CA"); };
 
 // Coordinates for places Bubble understands, so an agent that wants latitude and longitude gets them without asking.
 export const CITY_LL = {mumbai: [19.076, 72.8777], delhi: [28.6139, 77.209], "new delhi": [28.6139, 77.209], bengaluru: [12.9716, 77.5946], bangalore: [12.9716, 77.5946], hyderabad: [17.385, 78.4867],
@@ -108,7 +115,7 @@ export function prefill(schema, q, form = {}, today = new Date()) {
       else if (/city|location|place|area|locality|region|where/.test(key) && form.place) out[k] = form.place;
       else if (/(^|_)(from|origin|source)/.test(key) && form.from) out[k] = form.from;
       else if (/(^|_)(to|destination|dest)$/.test(key) && form.to) out[k] = form.to;
-      else if (/date/.test(key) && /date/.test(String(p.format || p.description || "date"))) out[k] = dateOf(q, today);
+      else if (/date|checkin|check_in/.test(key) && !/return|arriv|end|until|expir|issue|birth|dob|to_?date|checkout/.test(key) && /date/.test(String(p.format || p.description || "date"))) out[k] = dateOf(q, today);
       else if (/country/.test(key)) out[k] = "India";
       else if (/currency/.test(key)) out[k] = "INR";
     } else if ((type === "number" || type === "integer") && num != null && /amount|price|budget|max|value|salary|rent/.test(key)) out[k] = num;
@@ -129,7 +136,7 @@ export function shape(raw) {
     const label = k => k.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").toLowerCase();
     const sub = Object.entries(o).filter(([k, v]) => v != null && typeof v !== "object" && typeof v !== "boolean" && !/url|link|href|id$|^id|image|img|icon|uuid|slug/i.test(k) && String(v) !== String(title) && String(v) !== String(price) && String(v).length < 60).slice(0, 4)
       .map(([k, v]) => typeof v === "number" || String(v).length < 4 ? `${label(k)} ${v}` : v);
-    return {text: [title, ...sub].join(" · "), price: price != null ? (typeof price === "number" ? "₹" + price.toLocaleString("en-IN") : String(price)) : "", act: /^https?:\/\//.test(String(url || "")) ? {label: "Open", url: String(url)} : null};
+    return {raw: o, text: [title, ...sub].join(" · "), price: price != null ? (typeof price === "number" ? "₹" + price.toLocaleString("en-IN") : String(price)) : "", act: /^https?:\/\//.test(String(url || "")) ? {label: "Open", url: String(url)} : null};
   });
   return {items, text: arr.length > 6 ? `Showing 6 of ${arr.length}.` : ""};
 }

@@ -6,6 +6,7 @@ import { Memory } from "./memory.js";
 import * as AG from "./agents.js";
 import * as F from "./flows.js";
 import * as FD from "./finder.js";
+import * as B from "./bridge.js";
 
 const CFG = Object.assign({relay: ""}, window.BUBBLE_CONFIG || {});
 const WASM = {default: "./vendor/wllama/wasm/wllama.wasm"};
@@ -139,7 +140,9 @@ async function handle(q) {
       log: m => { status.textContent = /asking|checking/i.test(m) ? m.replace(/^asking (.+)…$/, "Asking $1's agent…").replace(/^checking prices…$/, "Checking prices across stores…") : status.textContent; },
       onQuick: o => { if (my !== current) return; status.remove(); say(o.text, "bot"); linkButtons(o.links); shown = true; }});
     status.remove();
-    if (r.live && r.kind !== "connect") { showLive(r, performance.now() - t0); if (r.live.items?.length) offerDownload(); return; }
+    if (r.live && r.kind !== "connect") { showLive(r, performance.now() - t0);
+      if (r.live.items?.length && FD.WANTS_ACT.test(q) && !r.live.items.some(i => i.act?.book)) await offerAgents(q, r.form || {}, false, true);
+      if (r.live.items?.length) offerDownload(); return; }
     const unclear = /couldn't tell|didn't get/i.test(r.text || ""), canOffer = r.kind !== "refused" && r.kind !== "help" && !/^(memory|forget|remember)/i.test(q);
     if (!shown && !(unclear && canOffer)) { say(r.text || "", r.kind === "refused" ? "err" : "bot"); if (r.links?.length) linkButtons(r.links); }
     const offered = canOffer ? await offerAgents(q, r.form || {}, r.kind === "links" && !["finance", "status"].includes(r.form?.need) && !FD.WANTS_ACT.test(q)) : false;
@@ -163,49 +166,104 @@ function resultButtons(raw, who) {
   if (!found.length) return false;
   const d = el("div", "line"); const seen = new Set(); for (const [k, v] of found) { const l = lab(k, v); if (seen.has(l)) continue; seen.add(l); d.appendChild(link(l, v)); } out.appendChild(d); scroll(); return true;
 }
-// One form for any action tool: fields pre-filled from what Bubble understood, a plain summary of exactly what will be sent and to whom, then Confirm.
-function actForm(ag, t, pre, who, after, done) {
-  const box = el("div", "fform"); (after || out.lastChild).after ? (after || out.lastChild).after(box) : out.appendChild(box);
-  const props = t.inputSchema?.properties || {}, req = new Set(t.inputSchema?.required || []), me = contact.get();
-  box.append(el("div", "tname", `${who}: ${t.title || t.name.replace(/_/g, " ")}`));
-  const fields = el("div"); box.append(fields);
-  for (const k of Object.keys(props).filter(k => !/^(agent_?name|agent|client|source|utm)/i.test(k)).sort((a, b) => req.has(b) - req.has(a)).slice(0, 10)) {
-    const p = props[k], ty = p.type || (p.anyOf || []).map(z => z.type).find(z => z && z !== "null") || "string";
-    if (/^id$|_id$|^rid$/i.test(k) && pre[k] != null) { const h = el("input"); h.type = "hidden"; h.value = pre[k]; h.dataset.k = k; h.dataset.t = ty; fields.append(h); continue; }
-    fields.append(el("label", "", `${k.replace(/_/g, " ")}${req.has(k) ? " *" : ""}${p.description && !PERSONAL.test(k) ? " - " + p.description.slice(0, 80) : ""}`));
-    let inp; if (p.enum) { inp = el("select"); p.enum.forEach(v => { const o = el("option", "", String(v)); o.value = v; inp.appendChild(o); }); }
-    else if (ty === "boolean") { inp = el("input"); inp.type = "checkbox"; }
-    else { inp = el("input"); inp.type = /email/i.test(k) ? "email" : /phone|mobile|whatsapp/i.test(k) ? "tel" : /^date$|_date$/i.test(k) ? "date" : ty === "integer" || ty === "number" ? "number" : "text"; }
-    const v = pre[k] ?? (/name/i.test(k) && !/restaurant|product|item/i.test(k) ? me.name : /phone|mobile|whatsapp/i.test(k) ? me.phone : /email/i.test(k) ? me.email : undefined);
-    if (v != null) { if (inp.type === "checkbox") inp.checked = !!v; else inp.value = Array.isArray(v) ? v.join(", ") : v; } inp.dataset.k = k; inp.dataset.t = ty; fields.append(inp);
+// ---- one step of any agent, through the schema bridge: the form comes from the company's own tool description, filled with what
+// Bubble understood and with IDs carried from the previous answer. Actions need Review, a dry run when the company offers one, and Confirm.
+const HIDE = /^(agent_?name|agent|client|source|utm\w*|dry_run|idempotency_key|terms_accepted_at|user_agent)$/i;
+const emb = async s => (await ears.createEmbedding({input: s})).data[0].embedding;
+function inputFor(f, v) {
+  let inp; if (f.en) { inp = el("select"); if (!f.req) { const o0 = el("option", "", "Any"); o0.value = ""; inp.appendChild(o0); } f.en.forEach(z => { const o = el("option", "", String(z)); o.value = z; inp.appendChild(o); }); }
+  else if (f.ty === "boolean") { inp = el("input"); inp.type = "checkbox"; }
+  else { inp = el("input"); inp.type = /email/i.test(f.k) ? "email" : /phone|mobile|whatsapp/i.test(f.k) ? "tel" : /YYYY-MM-DD/.test(f.desc) || /(^|_)date$/i.test(f.k) ? "date" : f.ty === "integer" || f.ty === "number" ? "number" : "text"; inp.placeholder = String(f.p.default ?? f.p.examples?.[0] ?? ""); }
+  if (v != null) { if (inp.type === "checkbox") inp.checked = !!v; else inp.value = Array.isArray(v) ? v.join(", ") : v; }
+  inp.dataset.t = f.ty; return inp;
+}
+const label = f => `${f.k.replace(/_/g, " ")}${f.req ? " *" : ""}${f.desc && !PERSONAL.test(f.k) ? " - " + f.desc.slice(0, 90) : ""}`;
+function drawFields(box, fs, pre) {
+  for (const f of fs) {
+    if (B.isId(f.k) && pre[f.k] != null) { const h = el("input"); h.type = "hidden"; h.value = pre[f.k]; h.dataset.k = f.k; h.dataset.t = f.ty; box.append(h); continue; }
+    if (f.sub) { (pre[f.k] || [{}]).forEach((o, i) => { const fsx = el("fieldset"); fsx.append(el("legend", "", `${f.k.replace(/_/g, " ").replace(/s$/, "")} ${i + 1}`));
+      for (const s of f.sub.slice(0, 8)) { const inp = inputFor(s, o[s.k]); inp.dataset.k = `${f.k}.${i}.${s.k}`; fsx.append(el("label", "", label(s)), inp); } box.append(fsx); }); continue; }
+    const inp = inputFor(f, pre[f.k]); inp.dataset.k = f.k; box.append(el("label", "", label(f)), inp);
   }
-  const keep = el("label", "keep"), cb = el("input"); cb.type = "checkbox"; cb.checked = !!me.name; keep.append(cb, document.createTextNode(" Remember my name, phone and email on this device only"));
-  box.append(keep);
+}
+function collect(box, fs) {
+  const args = {};
+  for (const i of box.querySelectorAll("input,select")) { const k = i.dataset.k; if (!k) continue;
+    let v; if (i.type === "checkbox") { if (!i.checked) continue; v = true; } else { v = i.value.trim(); if (v === "") continue; v = i.dataset.t === "integer" || i.dataset.t === "number" ? Number(v) : i.dataset.t === "array" ? v.split(",").map(z => z.trim()).filter(Boolean) : v; }
+    const path = k.split("."); if (path.length === 3) { const arr = args[path[0]] = args[path[0]] || []; (arr[+path[1]] = arr[+path[1]] || {})[path[2]] = v; } else args[k] = v; }
+  const missing = [];
+  for (const f of fs) { if (f.req && args[f.k] == null) missing.push(f.k.replace(/_/g, " "));
+    if (f.sub && Array.isArray(args[f.k])) args[f.k].forEach((o, i) => { for (const s of f.sub) if (s.req && (o || {})[s.k] == null) missing.push(`${f.k.replace(/_/g, " ").replace(/s$/, "")} ${i + 1} ${s.k.replace(/_/g, " ")}`); }); }
+  return {args, missing};
+}
+const flatSum = args => Object.entries(args).filter(([k]) => !B.isId(k) && !HIDE.test(k)).map(([k, v]) => `${k.replace(/_/g, " ")}: ${Array.isArray(v) ? v.map(o => typeof o === "object" ? Object.values(o).join(" ") : o).join("; ") : v}`).join("\n");
+async function stepForm(ag, who, t, ctx, after, opt = {}) {
+  const box = el("div", "fform"); if (after?.after) after.after(box); else out.appendChild(box);
+  const act = FD.kind(t) === "act", fs = B.fieldsOf(t.inputSchema).filter(f => !HIDE.test(f.k)).sort((a, b) => b.req - a.req).slice(0, 14);
+  const pre = {...await B.fill(t, who.host, {...ctx, contact: contact.get()}, ears ? emb : null), ...(opt.pre || {})};
+  box.append(el("div", "tname", `${who.name}: ${opt.title || t.title || t.name.replace(/_/g, " ")}${act ? " ✋" : ""}`));
+  const fields = el("div"); box.append(fields); drawFields(fields, fs, pre);
+  const personal = fs.some(f => PERSONAL.test(f.k) || f.sub?.some(s => PERSONAL.test(s.k)));
+  let cb; if (personal) { const keep = el("label", "keep"); cb = el("input"); cb.type = "checkbox"; cb.checked = !!contact.get().name; keep.append(cb, document.createTextNode(" Remember my name, phone and email on this device only")); box.append(keep); }
   const row = el("div", "row"); box.append(row);
-  button(row, "Review", () => {
-    const args = {}; for (const i of fields.querySelectorAll("input,select")) { if (i.type === "checkbox") { if (i.checked) args[i.dataset.k] = true; continue; } const v = i.value.trim(); if (v === "") continue;
-      args[i.dataset.k] = i.dataset.t === "integer" || i.dataset.t === "number" ? Number(v) : i.dataset.t === "array" ? v.split(",").map(z => z.trim()).filter(Boolean) : v; }
-    const missing = [...req].filter(k => args[k] == null && props[k]); if (missing.length) { say(`Fill in: ${missing.map(k => k.replace(/_/g, " ")).join(", ")}`, "err"); return; }
-    if (cb.checked) contact.set({name: Object.entries(args).find(([k]) => /name/i.test(k) && !/restaurant|product|item/i.test(k))?.[1] || me.name, phone: Object.entries(args).find(([k]) => /phone|mobile|whatsapp/i.test(k))?.[1] || me.phone, email: Object.entries(args).find(([k]) => /email/i.test(k))?.[1] || me.email});
-    else contact.set({});
+  const send = async (args, dry) => {
+    if (t.inputSchema?.properties?.idempotency_key && !args.idempotency_key) args.idempotency_key = (crypto.randomUUID?.() || String(Date.now()));
+    if (args.terms_accepted && t.inputSchema?.properties?.terms_accepted_at) args.terms_accepted_at = new Date().toISOString();
+    return ag.m.call(t.name, dry ? {...args, dry_run: true} : args);
+  };
+  const finish = async args => {
+    const w = say(`${act ? "Sending to" : "Asking"} ${who.name}…`, "dim"), t0 = performance.now();
+    try { const raw = await send(args); w.remove();
+      if (/^ERROR:/.test(raw)) { say(`${who.name} said: ${raw.slice(7, 300)}`, "err"); return; }
+      if (opt.done) { opt.done(raw); resultButtons(raw, who.name); } else showStep(ag, who, raw, {...ctx, args}, t, box);
+      say(`How Bubble did this: understood on this device · ${act ? "you filled and confirmed the form here · sent once" : "asked"} ${who.name}'s own agent, tool "${t.name}" · ${((performance.now() - t0) / 1000).toFixed(1)} s · nothing stored on Bubble's servers`, "trace");
+    } catch (e) { w.textContent = `${who.name}'s agent didn't answer (${e.message.slice(0, 80)}).${act ? " Nothing was sent twice - try again." : ""}`; }
+  };
+  button(row, act ? "Review" : "Run", async () => {
+    const {args, missing} = collect(fields, fs); if (missing.length) { say(`Fill in: ${missing.join(", ")}`, "err"); return; }
+    if (cb) { const flat = JSON.stringify(args), pick = re => (flat.match(new RegExp(`"(?:[a-z_]*?)${re}"\\s*:\\s*"([^"]+)"`, "i")) || [])[1];
+      const fn = pick("first_?name"), ln = pick("last_?name"), nm = pick("(?<!first_|last_|airline_|restaurant_|product_)name");
+      cb.checked ? contact.set({name: nm || [fn, ln].filter(Boolean).join(" ") || contact.get().name, phone: pick("(?:phone|mobile)") || contact.get().phone, email: pick("email") || contact.get().email}) : contact.set({}); }
+    if (!act) { row.remove(); return finish(args); }
     row.innerHTML = "";
-    const sum = el("div", "line ask", `This goes only to ${who}, nowhere else:\n` + Object.entries(args).filter(([k]) => !/^id$|_id$|^rid$/i.test(k)).map(([k, v]) => `${k.replace(/_/g, " ")}: ${v}`).join("\n") + `\nBubble's servers see nothing and keep nothing.`); box.append(sum);
+    const does = (t.description || "").split(/(?<=\.)\s/)[0].slice(0, 160), fsum = flatSum(args);
+    const sum = el("div", "line ask", `${who.name} will: ${does}\n${fsum ? `This goes only to ${who.name}, nowhere else:\n${fsum}\n` : ""}Bubble's servers see nothing and keep nothing.`); box.append(sum);
     const r2 = el("div", "row"); box.append(r2);
-    button(r2, "Confirm and send", async () => {
-      r2.innerHTML = ""; const w = say(`Sending to ${who}…`, "dim"), t0 = performance.now();
-      try { const raw = await ag.m.call(t.name, args); w.remove();
-        if (/^ERROR:/.test(raw)) { say(`${who} said: ${raw.slice(7, 300)}`, "err"); return; }
-        done ? done(raw) : (() => { const res = FD.shape(raw); if (res.text) say(res.text, "bot"); })();
-        resultButtons(raw, who);
-        say(`How Bubble did this: understood on this device · you filled and confirmed the form here · sent once to ${who}'s own agent with tool "${t.name}" · ${((performance.now() - t0) / 1000).toFixed(1)} s · nothing stored on Bubble's servers`, "trace");
-      } catch (e) { w.textContent = `${who}'s agent didn't answer (${e.message.slice(0, 80)}). Nothing was sent twice - try again.`; }
-    });
-    button(r2, "Edit", () => { sum.remove(); r2.remove(); box.remove(); actForm(ag, t, args, who, after, done); });
+    if (B.hasDryRun(t)) { const w = say(`Checking with ${who.name} first (a dry run - nothing is created)…`, "dim");
+      try { const dr = await send({...args}, true); w.textContent = /^ERROR:/.test(dr) ? `${who.name} found a problem: ${dr.slice(7, 300)}` : `${who.name} checked it (nothing created yet):\n` + (summary((() => { try { return JSON.parse(dr); } catch { return dr; } })()) || "all details valid").slice(0, 700); } catch (e) { w.textContent = `Dry run failed (${e.message.slice(0, 80)}).`; } }
+    button(r2, "Confirm and send", () => { r2.remove(); finish(args); });
+    button(r2, "Edit", () => { box.remove(); stepForm(ag, who, t, ctx, after, {...opt, pre: args}); });
     scroll();
   });
   button(row, "Cancel", () => { box.remove(); say("Cancelled. Nothing was sent.", "dim"); });
   scroll(); return box;
 }
+// After any answer: cards for a list (Pick moves an item to its next step), buttons for the next steps the answer allows, and its links.
+function showStep(ag, who, raw, ctx, t, after) {
+  const json = (() => { try { return JSON.parse(raw); } catch { return raw; } })(), tools = ag.list || [], res = FD.shape(raw);
+  const rows = res.items.map(it => ({it, nx: it.raw ? B.nextTools(tools, json, it.raw) : []}));
+  const useful = rows.some(r => r.nx.length || r.it.price || r.it.act);
+  if (useful) for (const {it, nx} of rows) { const c = card(it);
+    if (nx.length) button(c.querySelector(".side"), FD.kind(nx[0]) === "act" ? "Book" : "Pick", () => stepForm(ag, who, nx[0], {...ctx, party: partyCarry(ctx).adults, carry: {...B.carryFrom(json, it.raw), ...partyCarry(ctx, json)}}, c));
+    out.appendChild(c); }
+  const sum = useful ? res.text : summary(json) || res.text; if (sum) say(sum, useful ? "dim" : "bot");
+  const nxt = B.nextTools(tools, json, null).filter(x => x.name !== t.name).slice(0, 2);
+  if (nxt.length) { const d = say("Next:", "dim"); for (const n of nxt) button(d, `${FD.kind(n) === "act" ? "✋ " : ""}${n.title || n.name.replace(/_/g, " ")}`, () => stepForm(ag, who, n, {...ctx, party: partyCarry(ctx, json).adults, carry: {...B.carryFrom(json), ...partyCarry(ctx, json)}}, d)); }
+  resultButtons(raw, who.name); scroll();
+}
+// A short readable summary of an answer that is not a list: its plain facts, prices and notes.
+function summary(j) {
+  if (!j || typeof j !== "object") return typeof j === "string" ? j.slice(0, 800) : "";
+  const lab = k => k.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ");
+  const lines = []; for (const [k, v] of Object.entries(j)) { if (v == null || v === "" || B.isId(k) || /url|link|href|image|token|session/i.test(k)) continue;
+    if (typeof v === "object" && !Array.isArray(v)) { const f = v.formatted ?? v.display ?? v.text; if (f != null) lines.push(`${lab(k)}: ${f}`); else { const sc = Object.entries(v).filter(([, z]) => z != null && typeof z !== "object" && String(z).length < 40).slice(0, 4).map(([a, z]) => `${lab(a)} ${z}`); if (sc.length) lines.push(`${lab(k)}: ${sc.join(", ")}`); } }
+    else if (typeof v !== "object" && String(v).length < 220) lines.push(typeof v === "boolean" ? `${lab(k)}: ${v ? "yes" : "no"}` : `${lab(k)}: ${v}`); }
+  return lines.slice(0, 10).join("\n");
+}
+const partyCarry = (ctx, j) => { const a = ctx.args || {}, list = j && typeof j === "object" ? Object.entries(j).find(([k, v]) => /passengers?|travell?ers|guests|pax/i.test(k) && Array.isArray(v)) : null;
+  const n = a.adults || a.party_size || a.guests || a.travellers || ctx.party || (list ? list[1].length : 0) || FD.partyOf(ctx.q || ""); return n ? {adults: n} : {}; };
+// kept for the hand-built table flow
+function actForm(ag, t, pre, who, after, done) { return stepForm(ag, {name: who, host: "indiarestros.com"}, t, {q: lastQ, carry: pre}, after, {done, title: t.title, pre}); }
 
 // Book a table: IndiaRestros checks the restaurant is open and how it takes bookings, then sends your request after you confirm.
 async function bookTable(b, q) {
@@ -231,12 +289,12 @@ async function bookTable(b, q) {
 // ---- any open agent: when Bubble has no built-in way, offer the open Indian agents that match, and run one through its own form
 const nice = n => n.replace(/^(mcp|server|api)$/i, "").replace(/[-_]+/g, " ").replace(/\b\w/g, c => c.toUpperCase()).trim();
 const host = u => new URL(u).host.replace(/^(www|mcp|api)\./, "");
-async function offerAgents(q, form, strict) {   // strict: Bubble already gave app links, so only add agents that match clearly
+async function offerAgents(q, form, strict, actOnly) {   // strict: Bubble already gave app links, so only add agents that match clearly
   if (q.length < 3) return false;
   try { await FD.load(); } catch { return false; }
   let qvec = null; if (ears) try { qvec = (await ears.createEmbedding({input: FD.QUERY_PREFIX + q})).data[0].embedding; } catch {}
-  const found = FD.suggest(q, strict ? {qvec, floor: 0.38, min: 9} : {qvec}); if (!found.length) return false;
-  say("No built-in way for this yet. These open agents might help - Bubble runs them through their own form:", "dim");
+  const found = FD.suggest(q, strict ? {qvec, floor: 0.38, min: 9} : {qvec}).filter(x => !actOnly || x.a); if (!found.length) return false;
+  say(actOnly ? "To book it from here, these open agents let Bubble finish the job - you confirm every detail first:" : "No built-in way for this yet. These open agents might help - Bubble runs them through their own form:", "dim");
   for (const x of found) {
     const c = el("div", "card fcard"), main = el("div", "main"), side = el("div", "side");
     main.append(el("div", "name", nice(x.n) || host(x.u)), el("div", "sub", x.d), el("div", "why", host(x.u)));
@@ -246,50 +304,16 @@ async function offerAgents(q, form, strict) {   // strict: Bubble already gave a
   scroll(); return true;
 }
 async function tryAgent(x, q, form, after) {
-  const st = say(`Opening ${nice(x.n) || host(x.u)}'s agent…`, "dim"), ag = FD.agentFor(x);
+  const who = {name: host(x.u).split(".")[0].replace(/^\w/, c => c.toUpperCase()), host: new URL(x.u).host}, st = say(`Opening ${who.name}'s agent…`, "dim"), ag = FD.agentFor(x);
   try { await ag.open(); } catch (e) { st.textContent = `${host(x.u)}'s agent didn't answer just now (${e.message.slice(0, 80)}).`; return; }
-  const tools = FD.rankTools(ag.list || [], q);
+  const tools = FD.rankTools(ag.list || [], q).filter(t => B.startable(t));
   if (!tools.length) { st.textContent = `${host(x.u)}'s agent only offers tools that move money or erase things. Bubble never runs those.`; return; }
   st.remove();
-  const box = el("div", "fform"); after.after(box);
-  const sel = el("select"); tools.slice(0, 8).forEach((t, i) => { const o = el("option", "", `${t.__act ? "✋ " : ""}${t.name.replace(/_/g, " ")}${t.description ? " - " + t.description.slice(0, 70) : ""}`); o.value = i; sel.appendChild(o); });
-  const fields = el("div");
-  box.append(el("div", "tname", `${nice(x.n) || host(x.u)} can do this (✋ = sends your details only after you confirm):`), sel, fields);
-  const draw = () => {
-    fields.innerHTML = ""; const t = tools[+sel.value], props = t.inputSchema?.properties || {}, req = new Set(t.inputSchema?.required || []), pre = FD.prefill(t.inputSchema, q, form);
-    const keys = Object.keys(props).sort((a, b) => req.has(b) - req.has(a)).slice(0, 8);
-    const llKeys = keys.filter(k => /^(lat|latitude|lon|lng|long|longitude)$/i.test(k));
-    if (llKeys.length === 2 && pre[llKeys[0]] == null) {   // ask for a city, not coordinates
-      const cs = el("select"); cs.appendChild(el("option", "", "Pick your city"));
-      Object.keys(FD.CITY_LL).filter(c => !["new delhi", "gurgaon", "bangalore"].includes(c)).forEach(c => { const o = el("option", "", c.replace(/\b\w/g, z => z.toUpperCase())); o.value = c; cs.appendChild(o); });
-      cs.onchange = () => { const ll = FD.CITY_LL[cs.value]; if (!ll) return; for (const k of llKeys) fields.querySelector(`[data-k="${k}"]`).value = /^lat/i.test(k) ? ll[0] : ll[1]; };
-      fields.append(el("label", "", "Your city"), cs);
-    }
-    for (const k of keys) {
-      const p = props[k], lab = el("label", "", `${k.replace(/_/g, " ")}${req.has(k) ? " *" : ""}${p.description ? " - " + p.description.slice(0, 90) : ""}`), en = p.enum || (p.anyOf || []).find(z => z.enum)?.enum;
-      let inp; if (en) { inp = el("select"); if (!req.has(k)) { const o0 = el("option", "", "Any"); o0.value = ""; inp.appendChild(o0); } en.forEach(v => { const o = el("option", "", String(v)); o.value = v; inp.appendChild(o); }); }
-      else { inp = el("input"); const ty = p.type || (p.anyOf || []).map(z => z.type).find(z => z && z !== "null"); inp.type = ty === "number" || ty === "integer" ? "number" : ty === "boolean" ? "checkbox" : "text"; inp.placeholder = String(p.default ?? p.examples?.[0] ?? ""); }
-      if (pre[k] != null) { if (inp.type === "checkbox") inp.checked = !!pre[k]; else inp.value = pre[k]; }
-      inp.dataset.k = k; inp.dataset.t = (p.type || (p.anyOf || []).map(z => z.type).find(z => z && z !== "null") || "string"); fields.append(lab, inp);
-    }
-  };
-  sel.onchange = draw; draw();
-  const row = el("div", "row"); box.append(row);
-  button(row, "Run", async () => {
-    const t = tools[+sel.value], args = {};
-    if (t.__act) { box.remove(); actForm(ag, t, FD.prefill(t.inputSchema, q, {...form, contact: contact.get()}), nice(x.n) || host(x.u), after); return; }
-    for (const i of fields.querySelectorAll("input,select")) { const v = i.type === "checkbox" ? i.checked : i.value.trim(); if (v === "" || v == null) continue;
-      args[i.dataset.k] = i.dataset.t === "number" || i.dataset.t === "integer" ? Number(v) : i.dataset.t === "boolean" ? !!v : i.dataset.t === "array" ? String(v).split(",").map(s => s.trim()) : v; }
-    const missing = (t.inputSchema?.required || []).filter(k => args[k] == null); if (missing.length) { say(`Fill in: ${missing.join(", ")}`, "err"); return; }
-    const w = say(`Asking ${host(x.u)}'s agent…`, "dim"), t0 = performance.now();
-    try { const raw = await ag.m.call(t.name, args); w.remove();
-      if (/^ERROR:/.test(raw)) { say(`${host(x.u)} said: ${raw.slice(7, 300)}`, "err"); return; }
-      const res = FD.shape(raw); for (const it of res.items) out.appendChild(card(it)); if (res.text) say(res.text, res.items.length ? "dim" : "bot");
-      say(`How Bubble did this: understood on this device · matched ${host(x.u)}'s open agent from ${(await FD.load()).length} Indian agents · ran its own tool "${t.name}" · answer in ${((performance.now() - t0) / 1000).toFixed(1)} s · nothing stored on Bubble's servers`, "trace");
-      scroll();
-    } catch (e) { w.textContent = `${host(x.u)}'s agent didn't answer (${e.message.slice(0, 80)}).`; }
-  });
-  scroll();
+  const head = el("div", "fform"); after.after(head);
+  const sel = el("select"); tools.slice(0, 8).forEach((t, i) => { const o = el("option", "", `${FD.kind(t) === "act" ? "✋ " : ""}${t.name.replace(/_/g, " ")}${t.description ? " - " + t.description.slice(0, 70) : ""}`); o.value = i; sel.appendChild(o); });
+  head.append(el("div", "tname", `${who.name} can do this (✋ = sends your details only after you confirm):`), sel);
+  let cur = null; const draw = async () => { cur?.remove(); cur = await stepForm(ag, who, tools[+sel.value], {q, form}, head); };
+  sel.onchange = draw; await draw();
 }
 function askApproval(a) {
   return new Promise(res => {

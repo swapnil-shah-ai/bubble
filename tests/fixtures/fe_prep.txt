@@ -1,0 +1,89 @@
+{
+  "fare_confirmed": true,
+  "price": {
+    "amount": 20173,
+    "currency": "INR",
+    "formatted": "₹20,173",
+    "per_person": true,
+    "base_fare": 17128,
+    "taxes": 2900
+  },
+  "price_changed": false,
+  "price_change": null,
+  "flight": {
+    "airline": "Air India",
+    "airline_code": "AI",
+    "flight_number": "AI603",
+    "departure": {
+      "airport": "BOM",
+      "city": "Mumbai",
+      "time": "05:10",
+      "date": "2026-12-24"
+    },
+    "arrival": {
+      "airport": "GOI",
+      "city": "Goa",
+      "time": "06:20",
+      "date": "2026-12-24"
+    },
+    "stops": 0,
+    "baggage": "15 KG",
+    "cabin_baggage": "7 KG",
+    "is_refundable": true
+  },
+  "return_flight": null,
+  "trip_type": "oneway",
+  "is_international": false,
+  "passengers_required": [
+    {
+      "type": "Adult",
+      "pax_type": "Adult",
+      "fields": [
+        "title",
+        "first_name",
+        "last_name",
+        "gender"
+      ],
+      "dob_required": false,
+      "notes": "Adult — only name + gender required for domestic. Names must match government ID."
+    },
+    {
+      "type": "Adult",
+      "pax_type": "Adult",
+      "fields": [
+        "title",
+        "first_name",
+        "last_name",
+        "gender"
+      ],
+      "dob_required": false,
+      "notes": "Adult — only name + gender required for domestic. Names must match government ID."
+    }
+  ],
+  "contact_required": [
+    "email",
+    "phone"
+  ],
+  "notes": "Domestic flight: only name and gender required. Names must match government ID.",
+  "fare_rules": {
+    "cancellation": [
+      {
+        "from_hours": "",
+        "to_hours": "",
+        "details": "₹5,250*"
+      }
+    ],
+    "date_change": [
+      {
+        "from_hours": "",
+        "to_hours": "",
+        "details": "₹3,675*"
+      }
+    ],
+    "note": "Amounts include FareEagle's processing fee of 5% on the airline charge. A payment gateway charge of 1.5% of the amount paid is deducted from any refund.",
+    "estimate": "Amounts are per passenger and estimated until the airline confirms them at cancellation."
+  },
+  "session_expires_in": 900,
+  "payment_note": "After providing passenger details, you will receive a payment link to complete the booking on fareeagle.com.",
+  "booking_session": "BS-7C55E2EF"
+}
