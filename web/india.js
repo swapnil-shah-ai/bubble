@@ -68,7 +68,7 @@ export function findPlaces(q) {
 const S = s => encodeURIComponent(s);
 const G = (app, extra = "") => ({name: app, url: p => `https://www.google.com/search?q=${S(`${app} ${p.q}${p.near ? " " + p.near : ""} ${extra}`.trim())}`});
 export const NEEDS = {
-  food: {words: "food lunch dinner breakfast nashta nasta khana khaana bhook hungry biryani pizza burger momos dosa idli thali paneer chicken mutton noodles chinese pav bhaji vada pav shawarma rolls kebab dessert ice cream icecream chai coffee restaurant restaurants cafe dhaba order eat tiffin indian chaat sandwich sushi",
+  food: {words: "food table tables reservation reserve dine lunch dinner breakfast nashta nasta khana khaana bhook hungry biryani pizza burger momos dosa idli thali paneer chicken mutton noodles chinese pav bhaji vada pav shawarma rolls kebab dessert ice cream icecream chai coffee restaurant restaurants cafe dhaba order eat tiffin indian chaat sandwich sushi",
     say: "food", apps: [
       {name: "Swiggy", url: p => `https://www.swiggy.com/search?query=${S(p.q)}`},
       {name: "Zomato", url: p => `https://www.zomato.com/${p.citySlug || "mumbai"}/delivery?q=${S(p.q)}`},

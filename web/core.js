@@ -7,7 +7,7 @@ import * as R from "./route.js";
 import {A2A, fetchCard} from "./a2a.js";
 import * as F from "./flows.js";
 import * as A2F from "./a2aflows.js";
-export const VERSION = "bubble 1.8.0";
+export const VERSION = "bubble 1.9.0";
 
 // A2A agents Bubble knows, by need. Empty for India today (none published); adding one = one line.
 export const A2A_AGENTS = {};

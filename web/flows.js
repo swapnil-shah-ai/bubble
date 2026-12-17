@@ -183,6 +183,26 @@ async function dishes(f, q, opts) {
     note: items.length ? "Prices are from the restaurants' own menus. Order opens that restaurant on Swiggy, where you pay." : ""};
 }
 
+// tables to book (no login): dine-in places from IndiaRestros, each bookable through IndiaRestros' own booking tool
+export const restroAgent = () => agent(byId("indiarestros"));
+export const wantsTable = q => /\b(table|tables|reserve|reservation|dine.?in|book a place|dinner booking)\b/i.test(q);
+async function tables(f, q, opts) {
+  const ag = restroAgent(); (opts.log || (() => {}))("asking IndiaRestros for places with tables…"); await ag.open();
+  const cityWords = new RegExp("\\b(" + Object.values(IN.CITY_ALIASES).flat().join("|") + ")\\b", "gi");
+  const rawPlace = (f.place || opts.memory?.profile?.home || "").split(",")[0].trim(), place = rawPlace.replace(cityWords, "").trim() || rawPlace;
+  const c = place ? key(place) : (opts.memory?.profile?.city || "mumbai"), isCity = !!(IN.CITY_ALIASES || {})[c];
+  const want = (f.item || "").replace(/\b(veg|jain|food|khana|near|order|tables?|dinner|lunch|tonight|today|tomorrow|kal|reserve|reservation|book|booking|dine|in|am|pm|for|people|guests|log|at|\d+)\b/gi, "").replace(/\s+/g, " ").trim();
+  const args = {limit: 30, ...(want ? {q: want} : {}), ...(/\b(veg|jain)\b/i.test(q) && !/non.?veg/i.test(q) ? {diet: "veg"} : {})};
+  if (isCity) args.city = c; else if (place) { args.locality = place.toLowerCase().replace(/\s+/g, "-"); args.city = cityOf(place).toLowerCase(); }
+  let r = await ag.call("search_restaurants", args);
+  if (!(r.results || []).length && args.locality) { delete args.locality; r = await ag.call("search_restaurants", args); }
+  const dine = (r.results || []).filter(x => x.service?.dine_in !== false && !x.service?.delivery_only && !/cloud-kitchen|bakery|sweets|food-court|kiosk/.test(x.kind || ""));
+  const items = dine.slice(0, 6).map(x => ({text: `${x.name} · ${x.locality}${x.cuisines?.length ? " · " + x.cuisines.slice(0, 2).join(", ") : ""}${x.open_now === false ? " · closed now" : ""}`,
+    price: x.cost_for_two ? `₹${x.cost_for_two} for two` : "", act: {label: "Book table", url: x.url, book: {rid: x.id, name: x.name}}}));
+  return {stats: {checked: (r.results || []).length}, by: "IndiaRestros", title: `Places with tables${want ? " for " + want : ""} near ${place ? city(place) : "you"} (IndiaRestros)`, items,
+    note: items.length ? "Book table sends your request straight to the restaurant through IndiaRestros, 0% commission. You check every detail before it goes." : "No dine-in places found there. Try another area."};
+}
+
 // shopping: live prices across Amazon, Flipkart, Croma and more
 async function shop(f, q, opts) {
   const ag = agent(byId("cheapest")); (opts.log || (() => {}))("checking prices…"); await ag.open();
@@ -336,6 +356,7 @@ export async function run(f, q, opts = {}) {
   if (f.need === "shopping") return shop(f, q, opts);
   if (f.need === "rent") return rent(f, q, opts);
   if (f.need === "property") return property(f, q, opts);
+  if (f.need === "food" && wantsTable(q)) return tables(f, q, opts);
   if (f.need === "food") {                                   // connected delivery apps first (cart in one tap); otherwise real menu prices nearby
     const d = await food(f, q, opts);
     if (d.items?.length) return d;

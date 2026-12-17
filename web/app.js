@@ -46,11 +46,13 @@ function chips(container) {
 // ---- results as cards, with a line that shows how Bubble got them
 let lastItems = [];
 function card(it) {
+  const q0 = lastQ;
   const parts = String(it.text).split(" · "), c = el("div", "card"), main = el("div", "main"), side = el("div", "side");
   const name = el("div", "name"); if (it.veg) name.appendChild(el("span", "veg")); name.appendChild(document.createTextNode(parts[0]));
   main.append(name); if (parts.length > 1) main.append(el("div", "sub", parts.slice(1).join(" · ")));
   if (it.price) side.append(el("span", "price", it.price));
-  if (it.act?.url) side.append(link(it.act.label, it.act.url));
+  if (it.act?.book) button(side, "Book table", () => bookTable(it.act.book, q0));
+  else if (it.act?.url) side.append(link(it.act.label, it.act.url));
   c.append(main, side); return c;
 }
 function trace(r, L, ms) {
@@ -110,7 +112,7 @@ let lock = Promise.resolve(), current = 0, lastQ = ""; window.__busy = 0;
 const friendly = e => /fetch|network|Load failed|timed? ?out/i.test(e.message) ? "Couldn't reach the app's agent just now - check your connection and try again." : "Something went wrong on Bubble's side. Try rephrasing, or tap Feedback below.";
 async function handle(q) {
   q = q.trim(); if (!q) return;
-  say("> " + q, "me"); lastQ = q;
+  say("> " + q, "me"); const prevQ = lastQ; lastQ = q;
   if (/^privacy$/i.test(q)) return openPanel("privacy");
   if (/^(why|about|why bubble|what is (this|bubble))\??$/i.test(q)) return openPanel("why");
   if (/^(help|what can you do|kya kar sakte( ho)?)\??$/i.test(q)) { say("Ask for something you'd otherwise open an app for. Bubble asks the companies' own agents and shows live answers here. Live today:", "bot"); chips(out); return; }
@@ -123,6 +125,7 @@ async function handle(q) {
     return; }
   if (/^(disconnect|logout|log out)\b/i.test(q)) { AG.AGENTS.forEach(AG.disconnect); say("Disconnected every app. Bubble holds no app access on this device.", "bot"); return; }
   const pick = pickFromLast(q);
+  if (pick && pick.it.act?.book) { bookTable(pick.it.act.book, prevQ || q); return; }
   if (pick) {
     const {it, guessed} = pick, d = say(`${guessed ? "The first one" : "This one"}: ${it.text} ${it.price || ""}\n${lastKind === "property" ? "It opens the listing on the site that has it - contact the owner or builder there, and never pay a token amount before visiting." : "Bubble can't log in or pay for you, so it opens the exact page - you finish there (seat, details, payment)."}${guessed ? (lastKind === "property" ? " Want another? Say 'open 2'." : " Want another? Say 'book 2' or 'cheapest'.") : ""}`, "bot");
     if (it.act?.url) d.appendChild(el("br")), d.appendChild(link(it.act.label, it.act.url));
@@ -139,11 +142,90 @@ async function handle(q) {
     if (r.live && r.kind !== "connect") { showLive(r, performance.now() - t0); if (r.live.items?.length) offerDownload(); return; }
     const unclear = /couldn't tell|didn't get/i.test(r.text || ""), canOffer = r.kind !== "refused" && r.kind !== "help" && !/^(memory|forget|remember)/i.test(q);
     if (!shown && !(unclear && canOffer)) { say(r.text || "", r.kind === "refused" ? "err" : "bot"); if (r.links?.length) linkButtons(r.links); }
-    const offered = canOffer ? await offerAgents(q, r.form || {}, r.kind === "links" && !["finance", "status"].includes(r.form?.need)) : false;
+    const offered = canOffer ? await offerAgents(q, r.form || {}, r.kind === "links" && !["finance", "status"].includes(r.form?.need) && !FD.WANTS_ACT.test(q)) : false;
     if (!offered && unclear && canOffer && !shown) say(r.text || "", "bot");
     if (!offered && (r.kind === "help" || unclear)) chips(out);
   } catch (e) { status.remove(); say(friendly(e), "err"); }
   finally { window.__busy--; release(); }
+}
+
+
+// ---- doing, not just finding: a company's action tool runs only after the user fills its form here and taps Confirm.
+// Name, phone and email are typed on this device, kept only in this browser if the user ticks "remember", and go only to that company.
+const contact = {get: () => pref.get("bubble.contact") || {}, set: v => pref.set("bubble.contact", v)};
+const PERSONAL = /name|phone|mobile|whatsapp|email|address/i;
+const OPEN_KEYS = /whatsapp|wa_?url|tel_?url|mailto|payment|pay_?url|checkout|booking_?url|order_?url|confirm_?url|ticket|link|url/i;
+function resultButtons(raw, who) {
+  let j = raw; try { j = typeof raw === "string" ? JSON.parse(raw) : raw; } catch { return false; }
+  const found = []; (function walk(o, d = 0) { if (!o || typeof o !== "object" || d > 4) return; for (const [k, v] of Object.entries(o)) {
+    if (typeof v === "string" && /^(https?:|tel:|mailto:|upi:)/.test(v) && OPEN_KEYS.test(k) && !/image|photo|img|icon|directions|website|restaurant_?url|^url$/i.test(k)) found.push([k, v]); else if (typeof v === "object") walk(v, d + 1); } })(j);
+  const lab = (k, v) => /^tel:/.test(v) ? "Call" : /wa\.me|whatsapp/i.test(k + v) ? "WhatsApp" : /^mailto:/.test(v) ? "Send email" : /pay|checkout/i.test(k) ? "Pay on their page" : /ticket|pdf/i.test(k) ? "Ticket" : "Open";
+  if (!found.length) return false;
+  const d = el("div", "line"); const seen = new Set(); for (const [k, v] of found) { const l = lab(k, v); if (seen.has(l)) continue; seen.add(l); d.appendChild(link(l, v)); } out.appendChild(d); scroll(); return true;
+}
+// One form for any action tool: fields pre-filled from what Bubble understood, a plain summary of exactly what will be sent and to whom, then Confirm.
+function actForm(ag, t, pre, who, after, done) {
+  const box = el("div", "fform"); (after || out.lastChild).after ? (after || out.lastChild).after(box) : out.appendChild(box);
+  const props = t.inputSchema?.properties || {}, req = new Set(t.inputSchema?.required || []), me = contact.get();
+  box.append(el("div", "tname", `${who}: ${t.title || t.name.replace(/_/g, " ")}`));
+  const fields = el("div"); box.append(fields);
+  for (const k of Object.keys(props).filter(k => !/^(agent_?name|agent|client|source|utm)/i.test(k)).sort((a, b) => req.has(b) - req.has(a)).slice(0, 10)) {
+    const p = props[k], ty = p.type || (p.anyOf || []).map(z => z.type).find(z => z && z !== "null") || "string";
+    if (/^id$|_id$|^rid$/i.test(k) && pre[k] != null) { const h = el("input"); h.type = "hidden"; h.value = pre[k]; h.dataset.k = k; h.dataset.t = ty; fields.append(h); continue; }
+    fields.append(el("label", "", `${k.replace(/_/g, " ")}${req.has(k) ? " *" : ""}${p.description && !PERSONAL.test(k) ? " - " + p.description.slice(0, 80) : ""}`));
+    let inp; if (p.enum) { inp = el("select"); p.enum.forEach(v => { const o = el("option", "", String(v)); o.value = v; inp.appendChild(o); }); }
+    else if (ty === "boolean") { inp = el("input"); inp.type = "checkbox"; }
+    else { inp = el("input"); inp.type = /email/i.test(k) ? "email" : /phone|mobile|whatsapp/i.test(k) ? "tel" : /^date$|_date$/i.test(k) ? "date" : ty === "integer" || ty === "number" ? "number" : "text"; }
+    const v = pre[k] ?? (/name/i.test(k) && !/restaurant|product|item/i.test(k) ? me.name : /phone|mobile|whatsapp/i.test(k) ? me.phone : /email/i.test(k) ? me.email : undefined);
+    if (v != null) { if (inp.type === "checkbox") inp.checked = !!v; else inp.value = Array.isArray(v) ? v.join(", ") : v; } inp.dataset.k = k; inp.dataset.t = ty; fields.append(inp);
+  }
+  const keep = el("label", "keep"), cb = el("input"); cb.type = "checkbox"; cb.checked = !!me.name; keep.append(cb, document.createTextNode(" Remember my name, phone and email on this device only"));
+  box.append(keep);
+  const row = el("div", "row"); box.append(row);
+  button(row, "Review", () => {
+    const args = {}; for (const i of fields.querySelectorAll("input,select")) { if (i.type === "checkbox") { if (i.checked) args[i.dataset.k] = true; continue; } const v = i.value.trim(); if (v === "") continue;
+      args[i.dataset.k] = i.dataset.t === "integer" || i.dataset.t === "number" ? Number(v) : i.dataset.t === "array" ? v.split(",").map(z => z.trim()).filter(Boolean) : v; }
+    const missing = [...req].filter(k => args[k] == null && props[k]); if (missing.length) { say(`Fill in: ${missing.map(k => k.replace(/_/g, " ")).join(", ")}`, "err"); return; }
+    if (cb.checked) contact.set({name: Object.entries(args).find(([k]) => /name/i.test(k) && !/restaurant|product|item/i.test(k))?.[1] || me.name, phone: Object.entries(args).find(([k]) => /phone|mobile|whatsapp/i.test(k))?.[1] || me.phone, email: Object.entries(args).find(([k]) => /email/i.test(k))?.[1] || me.email});
+    else contact.set({});
+    row.innerHTML = "";
+    const sum = el("div", "line ask", `This goes only to ${who}, nowhere else:\n` + Object.entries(args).filter(([k]) => !/^id$|_id$|^rid$/i.test(k)).map(([k, v]) => `${k.replace(/_/g, " ")}: ${v}`).join("\n") + `\nBubble's servers see nothing and keep nothing.`); box.append(sum);
+    const r2 = el("div", "row"); box.append(r2);
+    button(r2, "Confirm and send", async () => {
+      r2.innerHTML = ""; const w = say(`Sending to ${who}…`, "dim"), t0 = performance.now();
+      try { const raw = await ag.m.call(t.name, args); w.remove();
+        if (/^ERROR:/.test(raw)) { say(`${who} said: ${raw.slice(7, 300)}`, "err"); return; }
+        done ? done(raw) : (() => { const res = FD.shape(raw); if (res.text) say(res.text, "bot"); })();
+        resultButtons(raw, who);
+        say(`How Bubble did this: understood on this device · you filled and confirmed the form here · sent once to ${who}'s own agent with tool "${t.name}" · ${((performance.now() - t0) / 1000).toFixed(1)} s · nothing stored on Bubble's servers`, "trace");
+      } catch (e) { w.textContent = `${who}'s agent didn't answer (${e.message.slice(0, 80)}). Nothing was sent twice - try again.`; }
+    });
+    button(r2, "Edit", () => { sum.remove(); r2.remove(); box.remove(); actForm(ag, t, args, who, after, done); });
+    scroll();
+  });
+  button(row, "Cancel", () => { box.remove(); say("Cancelled. Nothing was sent.", "dim"); });
+  scroll(); return box;
+}
+
+// Book a table: IndiaRestros checks the restaurant is open and how it takes bookings, then sends your request after you confirm.
+async function bookTable(b, q) {
+  const st = say(`Checking ${b.name}…`, "dim"), ag = F.restroAgent();
+  try { await ag.open(); } catch (e) { st.textContent = `IndiaRestros didn't answer just now (${e.message.slice(0, 80)}).`; return; }
+  const party = FD.partyOf(q) || 2, time = FD.timeOf(q) || "20:00", date = FD.dateOf(q);
+  let o = {}; try { o = JSON.parse(await ag.m.call("get_booking_options", {id: b.rid, party_size: party, date, time})); } catch {}
+  const ch = o.channels || {}, tc = o.timings_check || {};
+  if (ch.delivery_only) { st.textContent = `${b.name} is a delivery kitchen - no tables to book. Pick another place.`; return; }
+  st.textContent = `${b.name}${tc.day_hours ? ` · open ${tc.day_hours} on ${tc.requested_day}` : ""}${tc.status && /closed/i.test(tc.status) ? " · looks closed then - pick another time" : ""}.` +
+    (ch.can_email_book ? " It takes bookings by email: IndiaRestros sends your request and the restaurant replies to you." : " It takes bookings on WhatsApp or phone: Bubble prepares the message, you send it.");
+  const t = (ag.list || []).find(x => x.name === "request_table_booking"); if (!t) { st.textContent += " Booking isn't available from IndiaRestros right now."; return; }
+  const schema = JSON.parse(JSON.stringify(t.inputSchema)); if (ch.can_email_book) schema.required = [...new Set([...(schema.required || []), "guest_email", "guest_phone"])];
+  else { delete schema.properties.guest_email; delete schema.properties.guest_phone; }
+  actForm(ag, {...t, inputSchema: schema, title: `book a table at ${b.name}`}, {id: b.rid, party_size: party, date, time}, "IndiaRestros", st, raw => {
+    let j = {}; try { j = JSON.parse(raw); } catch {}
+    if (/email_sent/i.test(j.delivery_status || raw)) say(`Request sent to ${b.name}. They'll reply to your email or call you to confirm - the table is booked once they confirm.`, "bot");
+    else if (j.whatsapp_url || j.channels?.whatsapp_url || /wa\.me/.test(raw)) say(`${b.name} confirms bookings on WhatsApp. Tap WhatsApp - your message is ready, just press send. Or call them.`, "bot");
+    else say(FD.shape(raw).text || "Done.", "bot");
+  });
 }
 
 // ---- any open agent: when Bubble has no built-in way, offer the open Indian agents that match, and run one through its own form
@@ -167,12 +249,12 @@ async function tryAgent(x, q, form, after) {
   const st = say(`Opening ${nice(x.n) || host(x.u)}'s agent…`, "dim"), ag = FD.agentFor(x);
   try { await ag.open(); } catch (e) { st.textContent = `${host(x.u)}'s agent didn't answer just now (${e.message.slice(0, 80)}).`; return; }
   const tools = FD.rankTools(ag.list || [], q);
-  if (!tools.length) { st.textContent = `${host(x.u)}'s agent only offers actions (booking, paying, sending). Bubble doesn't run those for you from an unknown agent.`; return; }
+  if (!tools.length) { st.textContent = `${host(x.u)}'s agent only offers tools that move money or erase things. Bubble never runs those.`; return; }
   st.remove();
   const box = el("div", "fform"); after.after(box);
-  const sel = el("select"); tools.slice(0, 8).forEach((t, i) => { const o = el("option", "", `${t.name.replace(/_/g, " ")}${t.description ? " - " + t.description.slice(0, 70) : ""}`); o.value = i; sel.appendChild(o); });
+  const sel = el("select"); tools.slice(0, 8).forEach((t, i) => { const o = el("option", "", `${t.__act ? "✋ " : ""}${t.name.replace(/_/g, " ")}${t.description ? " - " + t.description.slice(0, 70) : ""}`); o.value = i; sel.appendChild(o); });
   const fields = el("div");
-  box.append(el("div", "tname", `${nice(x.n) || host(x.u)} can do this:`), sel, fields);
+  box.append(el("div", "tname", `${nice(x.n) || host(x.u)} can do this (✋ = sends your details only after you confirm):`), sel, fields);
   const draw = () => {
     fields.innerHTML = ""; const t = tools[+sel.value], props = t.inputSchema?.properties || {}, req = new Set(t.inputSchema?.required || []), pre = FD.prefill(t.inputSchema, q, form);
     const keys = Object.keys(props).sort((a, b) => req.has(b) - req.has(a)).slice(0, 8);
@@ -195,6 +277,7 @@ async function tryAgent(x, q, form, after) {
   const row = el("div", "row"); box.append(row);
   button(row, "Run", async () => {
     const t = tools[+sel.value], args = {};
+    if (t.__act) { box.remove(); actForm(ag, t, FD.prefill(t.inputSchema, q, {...form, contact: contact.get()}), nice(x.n) || host(x.u), after); return; }
     for (const i of fields.querySelectorAll("input,select")) { const v = i.type === "checkbox" ? i.checked : i.value.trim(); if (v === "" || v == null) continue;
       args[i.dataset.k] = i.dataset.t === "number" || i.dataset.t === "integer" ? Number(v) : i.dataset.t === "boolean" ? !!v : i.dataset.t === "array" ? String(v).split(",").map(s => s.trim()) : v; }
     const missing = (t.inputSchema?.required || []).filter(k => args[k] == null); if (missing.length) { say(`Fill in: ${missing.join(", ")}`, "err"); return; }

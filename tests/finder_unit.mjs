@@ -9,7 +9,15 @@ t("panchang -> a panchang agent", /panchang|kaalshodh|astro/.test(top("panchang 
 t("hello -> nothing", FD.suggest("hello").length === 0);
 t("capital of france -> nothing", FD.suggest("what is the capital of france").length === 0);
 t("gibberish -> nothing", FD.suggest("asdfgh qwerty").length === 0);
-t("read-only hides actions", FD.rankTools([{name: "book_table"}, {name: "search_restaurants"}, {name: "create_order"}, {name: "pay_now"}], "x").map(x => x.name).join() === "search_restaurants");
+const TT = () => [{name: "book_table"}, {name: "search_restaurants"}, {name: "create_order"}, {name: "pay_now"}, {name: "delete_account"}, {name: "create_upi_payment_link"}, {name: "get_booking_options", annotations: {readOnlyHint: true}}];
+t("money and delete never offered", !FD.rankTools(TT(), "x").some(x => /pay|delete|upi/.test(x.name)));
+t("lookups first when not asking to act", FD.rankTools(TT(), "restaurants in bandra")[0].name === "search_restaurants");
+t("actions first when asking to book", FD.rankTools(TT(), "book a table")[0].name === "book_table");
+t("actions are flagged", FD.rankTools(TT(), "x").find(x => x.name === "create_order").__act === true);
+t("readOnlyHint wins over a 'book' name", FD.kind({name: "get_booking_options", annotations: {readOnlyHint: true}}) === "read");
+t("time 8 tonight", FD.timeOf("table for 4 at 8 tonight") === "20:00"); t("time 8:30 pm", FD.timeOf("8:30 pm") === "20:30"); t("party for 4", FD.partyOf("table for 4") === 4); t("party 6 log", FD.partyOf("6 log ke liye") === 6);
+const pb = FD.prefill({properties: {guest_name: {type: "string"}, guest_phone: {type: "string"}, party_size: {type: "integer"}, time: {type: "string"}, name: {type: "string"}}}, "table for 4 at 8 pm", {contact: {name: "Asha", phone: "9800000000"}});
+t("contact fills guest fields only", pb.guest_name === "Asha" && pb.guest_phone === "9800000000" && pb.name !== "Asha" && pb.party_size === 4 && pb.time === "20:00");
 const s = {properties: {query: {type: "string"}, city: {type: "string"}, latitude: {type: "number"}, longitude: {type: "number"}, limit: {type: "integer"}, max_price: {type: "number"}}};
 const pf = FD.prefill(s, "gold rate in pune under 50k", {place: "pune"});
 t("prefill query", pf.query === "gold rate in pune under 50k"); t("prefill city", pf.city === "pune"); t("prefill lat", Math.abs(pf.latitude - 18.52) < 0.01);
