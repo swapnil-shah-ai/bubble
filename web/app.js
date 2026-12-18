@@ -10,6 +10,7 @@ import * as B from "./bridge.js";
 import * as R from "./refine.js";
 import * as T from "./talk.js";
 import * as BR from "./brain.js";
+import * as RT from "./router.js";
 
 const CFG = Object.assign({relay: ""}, window.BUBBLE_CONFIG || {});
 const WASM = {default: "./vendor/wllama/wasm/wllama.wasm"};
@@ -117,21 +118,21 @@ async function loadEars(silent) {
   const w = BR.newEngine();
   try { await w.loadModelFromUrl(new URL(EARS.url, location.href).href, {embeddings: true, pooling_type: "mean", n_ctx: 512,
       progressCallback: ({loaded, total}) => { if (bar) bar.textContent = `Downloading… ${Math.round(loaded / total * 100)}%`; }}); }
-  catch (e) { pref.set("bubble.loading", null); if (bar) bar.textContent = /Quota|space/i.test(e.message) ? "This browser won't let Bubble save it (private browsing or storage full). Bubble still works without it." : "The download didn't finish. Bubble still works without it - try again later on Wi-Fi."; throw e; }
-  pref.set("bubble.loading", null); pref.set("bubble.ears", true); ears = w;
-  if (bar) bar.textContent = "Done. Bubble now understands casual messages, Hinglish and typos better - offline, on this device.";
+  catch (e) { pref.set("bubble.loading", null); if (bar) bar.textContent = /Quota|space/i.test(e.message) ? "This browser won't save it (private mode or full storage). Bubble still works." : "The download stopped. Bubble still works. Try again on Wi-Fi."; throw e; }
+  pref.set("bubble.loading", null); pref.set("bubble.ears", true); ears = w; RT.load(true).catch(() => {});
+  if (bar) bar.textContent = "Done. Bubble now understands follow-ups, Hinglish and typos better. It stays on this phone.";
 }
 function offerDownload() {
   if (ears || pref.get("bubble.offered")) return; pref.set("bubble.offered", true);
   if (BR.device().inApp || !navigator.gpu && BR.device().mobile) return;   // in-app browsers and phones without GPU access stay light
-  const d = say("Bubble can understand casual wording and typos better with a one-time 0.3 GB download that stays on this device (best on Wi-Fi). You can keep typing while it downloads.", "dim");
-  button(d, "Download (0.3 GB)", async () => { d.remove(); try { await loadEars(); } catch {} });
+  const d = say("Bubble can understand you better with a one-time 0.3 GB download. It stays on this phone. Best on Wi-Fi.", "dim");
+  button(d, "Download 0.3 GB", async () => { d.remove(); try { await loadEars(); } catch {} });
 }
 
 // ---- conversation: one request at a time; newest wins
 let lock = Promise.resolve(), current = 0, lastQ = ""; window.__busy = 0;
-const friendly = e => /fetch|network|Load failed|timed? ?out/i.test(e.message) ? "Couldn't reach the app's agent just now - check your connection and try again." : "Something went wrong on Bubble's side. Try rephrasing, or tap Feedback below.";
-async function handle(q) {
+const friendly = e => /fetch|network|Load failed|timed? ?out/i.test(e.message) ? "Couldn't reach the company's agent. Check your connection and try again." : "Something went wrong. Try rephrasing, or tap Feedback.";
+async function handle(q, opt = {}) {
   q = q.trim(); if (!q) return;
   say("> " + q, "me"); const prevQ = lastQ; lastQ = q;
   if (/^privacy$/i.test(q)) return openPanel("privacy");
@@ -154,7 +155,12 @@ async function handle(q) {
   }
   const rf = pool.items.length ? R.parse(q) : null;
   if (rf) { showRefined(q, rf); return; }
-  if (T.isChat(q, pool.items.length > 0)) { chat(q); return; }
+  if (pool.items.length && !opt.fresh) {
+    const r = await routeQ(q);
+    if (r && r.sure && r.kind !== "new") { chat(q, r.kind); return; }
+    if (r && !r.sure && !T.isChat(q, true)) { clarify(q, r); return; }
+    if (!(r && r.sure && r.kind === "new") && T.isChat(q, true)) { chat(q); return; }
+  } else if (!opt.fresh && T.isChat(q, false)) { chat(q); return; }
   const my = ++current; window.__busy++;
   const prev = lock; let release; lock = new Promise(r => release = r); await Promise.race([prev, new Promise(r => setTimeout(r, 15000))]);
   const status = say("Understanding…", "dim"), t0 = performance.now(); let shown = false;
@@ -178,42 +184,37 @@ async function handle(q) {
 
 
 
-// ---- conversation about the last answer: code works out the facts here on the device; a local chat model only re-words them
-let brainPlan = null, talkOffered = false, slowTalk = false;
-async function chat(q) {
-  const a = T.answer(q, pool.r ? R.apply(pool.items, pool.r) : pool.items, SHOW);
-  if (!a) { say("Ask for something first - a flight, a train, a flat - then ask me about the results.", "bot"); return; }
-  const line = say(a.text, "bot"), t0 = performance.now();
-  const trace = say("How Bubble did this: worked out on this device from the last answer · nothing sent anywhere", "trace");
-  // the model may only re-word single-fact answers, must name the same option, and must add no number; comparisons stay as code wrote them
-  if (BR.ready() && ["cheapest", "fastest", "earliest", "term", "flag", "detail"].includes(a.kind) && !slowTalk) {
-    const key = (a.text.match(/^(?:Cheapest|Fastest|Earliest): (?:\d+\. )?([^,(]+?)(?: \(| at |,)/) || [])[1];
-    pref.set("bubble.loading", "talk");   // if the page dies while the model replies, next visit knows and stops using it
-    const out = await BR.phrase(q, a, T.hinglish(q)), secs = (performance.now() - t0) / 1000;
-    pref.set("bubble.loading", null);
-    if (!out && secs > 14) slowTalk = true;   // too slow on this device: keep the instant code answers
-    if (out && T.grounded(out, a.facts) && (!key || out.toLowerCase().includes(key.trim().toLowerCase()))) { line.textContent = out; trace.textContent = `How Bubble did this: facts worked out by code, worded by the on-device model · ${secs.toFixed(1)} s · nothing sent anywhere`; }
-  } else offerTalk();
+// ---- conversation about the last answer: the router (on this device) picks what is being asked; code works out every fact
+async function routeQ(q) {
+  try { await RT.load(!!ears); } catch { return null; }
+  let v = null;
+  if (ears && slowEars < 2) try { v = (await within(ears.createEmbedding({input: RT.prefix() + q}), 4000)).data[0].embedding; } catch { slowEars++; }
+  return RT.route(q, v);
+}
+function clarify(q, r) {
+  const d = say("Did you mean:", "dim");
+  for (const k of [r.kind, r.second]) button(d, RT.LABEL[k], () => { d.remove(); k === "new" ? handle(q, {fresh: true}) : chat(q, k); });
+}
+function chat(q, kind = null) {
+  const a = T.answer(q, pool.r ? R.apply(pool.items, pool.r) : pool.items, SHOW, kind);
+  if (!a) { say("Search for something first, like a flight or a train. Then ask me about the results.", "bot"); return; }
+  say(a.text, "bot");
+  say("Worked out on this phone from the results above · nothing sent", "trace");
+  if (a.kind === "unknown" && !ears) offerDownload();
   scroll();
 }
-async function offerTalk() {
-  if (talkOffered || pref.get("bubble.talk") === "no") return; talkOffered = true;
-  brainPlan = brainPlan || await BR.plan(pref.get("bubble.talkcrash"));
-  if (brainPlan.engine === "code") return;
-  const d = say(brainPlan.engine === "nano" ? "Want me to reply more naturally? I can use the AI model built into Chrome. It runs on this device; nothing is sent anywhere." :
-    `Want me to reply more naturally? It needs a one-time ${BR.TALK.size} download of a model (${BR.TALK.name}) that runs on this device - nothing you type leaves it. Best on Wi-Fi; you can keep using Bubble while it downloads.`, "dim");
-  button(d, "Yes, set it up", () => { d.remove(); startTalk(); });
-  button(d, "Not now", () => { d.remove(); pref.set("bubble.talk", "no"); });
+// ---- what Bubble keeps on this phone, always visible in the panel, each removable with one tap
+const STORED = [[/embeddinggemma/i, "Understanding model", "Helps Bubble understand casual wording and follow-ups."], [/qwen/i, "Old reply model", "Bubble no longer uses this."]];
+async function storedModels() {
+  try { const list = await BR.newEngine().cacheManager.list(); const out = [];
+    for (const [re, name, why] of STORED) { const f = list.filter(x => re.test(x.metadata?.originalURL || x.name)); if (f.length) out.push({name, why, size: f.reduce((a, x) => a + x.size, 0), files: f.map(x => x.name), re}); }
+    return out; } catch { return []; }
 }
-async function startTalk(silent) {
-  brainPlan = brainPlan || await BR.plan(pref.get("bubble.talkcrash"));
-  if (brainPlan.engine === "code") return;
-  const bar = silent ? null : say("Setting up on-device replies… 0%", "dim"); pref.set("bubble.loading", "talk");
-  try { const how = await BR.load(brainPlan, f => { if (bar) bar.textContent = `Setting up on-device replies… ${Math.round(Math.min(1, f) * 100)}%`; });
-    pref.set("bubble.talk", how === "session" ? null : "on");
-    if (bar) bar.textContent = how === "session" ? "Done for this visit - this browser won't keep it, so it downloads again next time. Ask me about any results." : "Done. Ask me about any results - which is better, compare 1 and 2, what WL means."; }
-  catch (e) { if (bar) bar.textContent = /Quota|space/i.test(e.message) ? "This browser won't let Bubble keep the model (private browsing or storage full). Replies still work, just plainer." : "The download didn't finish. Replies still work, just plainer - try again later on Wi-Fi."; }
-  finally { pref.set("bubble.loading", null); }
+const gb = n => n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : Math.round(n / 1e6) + " MB";
+async function removeModel(m) {
+  const cm = BR.newEngine().cacheManager; await cm.deleteMany(x => m.files.includes(x.name));
+  if (m.re.test("embeddinggemma")) { pref.set("bubble.ears", null); try { await ears?.exit?.(); } catch {} ears = null; }
+  if (m.re.test("qwen")) pref.set("bubble.talk", null);
 }
 
 // ---- doing, not just finding: a company's action tool runs only after the user fills its form here and taps Confirm.
@@ -426,7 +427,10 @@ async function openPanel(which) {
     try { const h = await (await fetch("./privacy.html")).text(); const doc = new DOMParser().parseFromString(h, "text/html"); doc.querySelectorAll("a[href='./']").forEach(a => a.remove()); body.innerHTML = doc.body.innerHTML; }
     catch { body.innerHTML = "<p>Couldn't load the privacy notice. Open bubble.connectswapnil.workers.dev/privacy.html</p>"; } }
   else { body.innerHTML = "<h2>What Bubble remembers</h2>"; body.appendChild(el("p", "", memory.describe()));
-    body.appendChild(el("p", "dim", "All of it is stored only in this browser on this device.")); button(body, "Forget everything", () => { memory.forget("everything"); openPanel("memory"); }); }
+    body.appendChild(el("p", "dim", "All of it is stored only in this browser on this device.")); button(body, "Forget everything", () => { memory.forget("everything"); openPanel("memory"); });
+    body.appendChild(el("h2", "", "On this phone")); const ms = await storedModels();
+    if (!ms.length) body.appendChild(el("p", "dim", "No models saved. Bubble works without them."));
+    for (const m of ms) { const row = el("p", "", `${m.name} · ${gb(m.size)}. ${m.why} `); button(row, "Remove", async () => { await removeModel(m); openPanel("memory"); }); body.appendChild(row); } }
   p.style.display = "block"; p.scrollTop = 0;
 }
 $("#pclose").onclick = () => { $("#panel").style.display = "none"; inp.focus(); };
@@ -442,19 +446,18 @@ async function boot() {
   out.appendChild(intro);
   const jc = store.getItem("bubble.justConnected"); if (jc) { store.setItem("bubble.justConnected", ""); say(`${jc} connected.`, "bot"); }
   const crashed = pref.get("bubble.loading");
-  if (crashed === "talk") { pref.set("bubble.loading", null); pref.set("bubble.talkcrash", true); pref.set("bubble.talk", null); say("Last time the on-device reply model was too much for this device and the page restarted. Bubble keeps replying without it.", "dim"); }
-  else if (crashed) { pref.set("bubble.loading", null); pref.set("bubble.ears", null); say("Last time the download was too much for this device and the page restarted. Bubble works fine without it.", "dim"); }
+  if (crashed === "talk") { pref.set("bubble.loading", null); pref.set("bubble.talkcrash", true); pref.set("bubble.talk", null); say("This phone ran short of memory last time, so Bubble stopped using that model. Everything else works.", "dim"); }
+  else if (crashed) { pref.set("bubble.loading", null); pref.set("bubble.ears", null); say("This phone ran short of memory last time, so Bubble skipped the download. Everything else works.", "dim"); }
   window.__bubble = {C, memory, ready: () => !!ears, loadEars, handle, healthy};
   await Promise.race([checkAgents(), new Promise(r => setTimeout(r, 4000))]);
   chips(intro);
   if (pref.get("bubble.ears")) loadEars(true).catch(() => {});
-  if (pref.get("bubble.talk") === "on" || pref.get("bubble.talkcrash")) setTimeout(async () => {
-    const p = await BR.plan(pref.get("bubble.talkcrash"));
-    if (p.engine !== "code") { if (pref.get("bubble.talk") === "on") startTalk(true).catch(() => {}); return; }
-    pref.set("bubble.talk", null);   // this device can't run it: say so once and offer to free the space - nothing is deleted without a tap
-    const d = say(`The ${BR.TALK.size} reply model downloaded earlier is too heavy for this device, so Bubble won't use it here and keeps answering on its own. Want to free that space?`, "dim");
-    button(d, "Free 1.3 GB", async () => { d.textContent = (await BR.forget()) ? "Done - the space is freed." : "Couldn't free it from here; clearing this site's data in browser settings removes it."; });
-    button(d, "Keep it", () => d.remove());
+  RT.load(!!pref.get("bubble.ears")).catch(() => {});
+  setTimeout(async () => {   // the 1.3 GB reply model is retired: if one is saved here, say so once and let the user remove it
+    const old = (await storedModels()).find(m => m.name === "Old reply model"); if (!old || pref.get("bubble.oldkept")) return;
+    const d = say(`Bubble no longer uses the ${gb(old.size)} reply model saved on this phone.`, "dim");
+    button(d, `Remove it (${gb(old.size)})`, async () => { await removeModel(old); d.textContent = "Removed. The space is free."; });
+    button(d, "Keep", () => { pref.set("bubble.oldkept", true); d.remove(); });
   }, 1500);
 }
 $("#f").onsubmit = e => { e.preventDefault(); const q = inp.value; inp.value = ""; handle(q); };
