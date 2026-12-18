@@ -8,6 +8,8 @@ import * as F from "./flows.js";
 import * as FD from "./finder.js";
 import * as B from "./bridge.js";
 import * as R from "./refine.js";
+import * as T from "./talk.js";
+import * as BR from "./brain.js";
 
 const CFG = Object.assign({relay: ""}, window.BUBBLE_CONFIG || {});
 const WASM = {default: "./vendor/wllama/wasm/wllama.wasm"};
@@ -105,11 +107,13 @@ function pickFromLast(q) {           // "book", "book 2", "pehla wala book karo"
 
 // ---- the one optional download: better understanding of casual messages, offered after Bubble has shown what it does
 let ears = null;
-const embed = async t => (await ears.createEmbedding({input: CL.PREFIX + t})).data[0].embedding;
+const within = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error("slow")), ms))]);
+let slowEars = 0;   // if the model keeps being slow on this device, stop asking it this session
+const embed = async t => { if (slowEars >= 2) throw new Error("slow"); try { return (await within(ears.createEmbedding({input: CL.PREFIX + t}), 4000)).data[0].embedding; } catch (e) { slowEars++; throw e; } };
 async function loadEars(silent) {
   const bar = silent ? null : say("Downloading… 0%", "dim"); pref.set("bubble.loading", "ears");
   if (!CL.ready()) CL.loadVectors(await (await fetch("./need_vectors.json")).json());
-  const w = new Wllama(WASM, {suppressNativeLog: true, allowOffline: true});
+  const w = BR.newEngine();
   try { await w.loadModelFromUrl(new URL(EARS.url, location.href).href, {embeddings: true, pooling_type: "mean", n_ctx: 512,
       progressCallback: ({loaded, total}) => { if (bar) bar.textContent = `Downloading… ${Math.round(loaded / total * 100)}%`; }}); }
   catch (e) { pref.set("bubble.loading", null); if (bar) bar.textContent = /Quota|space/i.test(e.message) ? "This browser won't let Bubble save it (private browsing or storage full). Bubble still works without it." : "The download didn't finish. Bubble still works without it - try again later on Wi-Fi."; throw e; }
@@ -118,7 +122,8 @@ async function loadEars(silent) {
 }
 function offerDownload() {
   if (ears || pref.get("bubble.offered")) return; pref.set("bubble.offered", true);
-  const d = say("Tip: a one-time 0.3 GB download helps Bubble understand casual messages, Hinglish and typos. It stays on this device. Best on Wi-Fi.", "dim");
+  if (BR.device().inApp || !navigator.gpu && BR.device().mobile) return;   // in-app browsers and phones without GPU access stay light
+  const d = say("Bubble can understand casual wording and typos better with a one-time 0.3 GB download that stays on this device (best on Wi-Fi). You can keep typing while it downloads.", "dim");
   button(d, "Download (0.3 GB)", async () => { d.remove(); try { await loadEars(); } catch {} });
 }
 
@@ -148,9 +153,10 @@ async function handle(q) {
   }
   const rf = pool.items.length ? R.parse(q) : null;
   if (rf) { showRefined(q, rf); return; }
+  if (T.isChat(q, pool.items.length > 0)) { chat(q); return; }
   setPool([]);   // a new request: old results can no longer be filtered
   const my = ++current; window.__busy++;
-  const prev = lock; let release; lock = new Promise(r => release = r); await prev;
+  const prev = lock; let release; lock = new Promise(r => release = r); await Promise.race([prev, new Promise(r => setTimeout(r, 15000))]);
   const status = say("Understanding…", "dim"), t0 = performance.now(); let shown = false;
   try {
     const r = await C.handle(q, {embed: ears ? embed : null, model: null, memory, relay: CFG.relay, approve: askApproval,
@@ -159,16 +165,54 @@ async function handle(q) {
     status.remove();
     if (r.live && r.kind !== "connect") { showLive(r, performance.now() - t0);
       if (r.live.items?.length && FD.WANTS_ACT.test(q) && !r.live.items.some(i => i.act?.book)) await offerAgents(q, r.form || {}, false, true);
-      if (r.live.items?.length) offerDownload(); return; }
+      return; }
     const unclear = /couldn't tell|didn't get/i.test(r.text || ""), canOffer = r.kind !== "refused" && r.kind !== "help" && !/^(memory|forget|remember)/i.test(q);
     if (!shown && !(unclear && canOffer)) { say(r.text || "", r.kind === "refused" ? "err" : "bot"); if (r.links?.length) linkButtons(r.links); }
     const offered = canOffer ? await offerAgents(q, r.form || {}, r.kind === "links" && !["finance", "status"].includes(r.form?.need) && !FD.WANTS_ACT.test(q)) : false;
     if (!offered && unclear && canOffer && !shown) say(r.text || "", "bot");
     if (!offered && (r.kind === "help" || unclear)) chips(out);
+    if (unclear) offerDownload();
   } catch (e) { status.remove(); say(friendly(e), "err"); }
   finally { window.__busy--; release(); }
 }
 
+
+
+// ---- conversation about the last answer: code works out the facts here on the device; a local chat model only re-words them
+let brainPlan = null, talkOffered = false, slowTalk = false;
+async function chat(q) {
+  const a = T.answer(q, pool.r ? R.apply(pool.items, pool.r) : pool.items, SHOW);
+  if (!a) { say("Ask for something first - a flight, a train, a flat - then ask me about the results.", "bot"); return; }
+  const line = say(a.text, "bot"), t0 = performance.now();
+  const trace = say("How Bubble did this: worked out on this device from the last answer · nothing sent anywhere", "trace");
+  // the model may only re-word single-fact answers, must name the same option, and must add no number; comparisons stay as code wrote them
+  if (BR.ready() && ["cheapest", "fastest", "earliest", "term", "flag", "detail"].includes(a.kind) && !slowTalk) {
+    const key = (a.text.match(/^(?:Cheapest|Fastest|Earliest): (?:\d+\. )?([^,(]+?)(?: \(| at |,)/) || [])[1];
+    const out = await BR.phrase(q, a, T.hinglish(q)), secs = (performance.now() - t0) / 1000;
+    if (!out && secs > 14) slowTalk = true;   // too slow on this device: keep the instant code answers
+    if (out && T.grounded(out, a.facts) && (!key || out.toLowerCase().includes(key.trim().toLowerCase()))) { line.textContent = out; trace.textContent = `How Bubble did this: facts worked out by code, worded by the on-device model · ${secs.toFixed(1)} s · nothing sent anywhere`; }
+  } else offerTalk();
+  scroll();
+}
+async function offerTalk() {
+  if (talkOffered || pref.get("bubble.talk") === "no") return; talkOffered = true;
+  brainPlan = brainPlan || await BR.plan(pref.get("bubble.talkcrash"));
+  if (brainPlan.engine === "code") return;
+  const d = say(brainPlan.engine === "nano" ? "Want me to reply more naturally? I can use the AI model built into Chrome. It runs on this device; nothing is sent anywhere." :
+    `Want me to reply more naturally? It needs a one-time ${BR.TALK.size} download of an open AI model (${BR.TALK.name}) that runs on this device - nothing you type leaves it. Best on Wi-Fi; you can keep using Bubble while it downloads.`, "dim");
+  button(d, "Yes, set it up", () => { d.remove(); startTalk(); });
+  button(d, "Not now", () => { d.remove(); pref.set("bubble.talk", "no"); });
+}
+async function startTalk(silent) {
+  brainPlan = brainPlan || await BR.plan(pref.get("bubble.talkcrash"));
+  if (brainPlan.engine === "code") return;
+  const bar = silent ? null : say("Setting up on-device replies… 0%", "dim"); pref.set("bubble.loading", "talk");
+  try { const how = await BR.load(brainPlan, f => { if (bar) bar.textContent = `Setting up on-device replies… ${Math.round(Math.min(1, f) * 100)}%`; });
+    pref.set("bubble.talk", how === "session" ? null : "on");
+    if (bar) bar.textContent = how === "session" ? "Done for this visit - this browser won't keep it, so it downloads again next time. Ask me about any results." : "Done. Ask me about any results - which is better, compare 1 and 2, what WL means."; }
+  catch (e) { if (bar) bar.textContent = /Quota|space/i.test(e.message) ? "This browser won't let Bubble keep the model (private browsing or storage full). Replies still work, just plainer." : "The download didn't finish. Replies still work, just plainer - try again later on Wi-Fi."; }
+  finally { pref.set("bubble.loading", null); }
+}
 
 // ---- doing, not just finding: a company's action tool runs only after the user fills its form here and taps Confirm.
 // Name, phone and email are typed on this device, kept only in this browser if the user ticks "remember", and go only to that company.
@@ -186,7 +230,7 @@ function resultButtons(raw, who) {
 // ---- one step of any agent, through the schema bridge: the form comes from the company's own tool description, filled with what
 // Bubble understood and with IDs carried from the previous answer. Actions need Review, a dry run when the company offers one, and Confirm.
 const HIDE = /^(agent_?name|agent|client|source|utm\w*|dry_run|idempotency_key|terms_accepted_at|user_agent)$/i;
-const emb = async s => (await ears.createEmbedding({input: s})).data[0].embedding;
+const emb = async s => { if (slowEars >= 2) throw new Error("slow"); return (await within(ears.createEmbedding({input: s}), 4000)).data[0].embedding; };
 function inputFor(f, v) {
   let inp; if (f.en) { inp = el("select"); if (!f.req) { const o0 = el("option", "", "Any"); o0.value = ""; inp.appendChild(o0); } f.en.forEach(z => { const o = el("option", "", String(z)); o.value = z; inp.appendChild(o); }); }
   else if (f.ty === "boolean") { inp = el("input"); inp.type = "checkbox"; }
@@ -312,7 +356,7 @@ const host = u => new URL(u).host.replace(/^(www|mcp|api)\./, "");
 async function offerAgents(q, form, strict, actOnly) {   // strict: Bubble already gave app links, so only add agents that match clearly
   if (q.length < 3) return false;
   try { await FD.load(); } catch { return false; }
-  let qvec = null; if (ears) try { qvec = (await ears.createEmbedding({input: FD.QUERY_PREFIX + q})).data[0].embedding; } catch {}
+  let qvec = null; if (ears && slowEars < 2) try { qvec = (await within(ears.createEmbedding({input: FD.QUERY_PREFIX + q}), 4000)).data[0].embedding; } catch { slowEars++; }
   const found = FD.suggest(q, strict ? {qvec, floor: 0.38, min: 9} : {qvec}).filter(x => !actOnly || x.a); if (!found.length) return false;
   say(actOnly ? "To book it from here, these open agents let Bubble finish the job - you confirm every detail first:" : "No built-in way for this yet. These open agents might help - Bubble runs them through their own form:", "dim");
   for (const x of found) {
@@ -396,11 +440,13 @@ async function boot() {
   out.appendChild(intro);
   const jc = store.getItem("bubble.justConnected"); if (jc) { store.setItem("bubble.justConnected", ""); say(`${jc} connected.`, "bot"); }
   const crashed = pref.get("bubble.loading");
-  if (crashed) { pref.set("bubble.loading", null); pref.set("bubble.ears", null); say("Last time the download was too much for this device and the page restarted. Bubble works fine without it.", "dim"); }
+  if (crashed === "talk") { pref.set("bubble.loading", null); pref.set("bubble.talkcrash", true); pref.set("bubble.talk", null); say("Last time the on-device reply model was too much for this device and the page restarted. Bubble keeps replying without it.", "dim"); }
+  else if (crashed) { pref.set("bubble.loading", null); pref.set("bubble.ears", null); say("Last time the download was too much for this device and the page restarted. Bubble works fine without it.", "dim"); }
   window.__bubble = {C, memory, ready: () => !!ears, loadEars, handle, healthy};
   await Promise.race([checkAgents(), new Promise(r => setTimeout(r, 4000))]);
   chips(intro);
   if (pref.get("bubble.ears")) loadEars(true).catch(() => {});
+  if (pref.get("bubble.talk") === "on") setTimeout(() => startTalk(true).catch(() => {}), 3000);
 }
 $("#f").onsubmit = e => { e.preventDefault(); const q = inp.value; inp.value = ""; handle(q); };
 boot();
