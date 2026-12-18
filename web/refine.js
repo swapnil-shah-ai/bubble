@@ -3,7 +3,7 @@
 const NUM = s => { const m = String(s).replace(/,/g, "").match(/(\d+(?:\.\d+)?)\s*(k|l|lakh|lac|cr|crore)?\b/i); return m ? +m[1] * ({k: 1e3, l: 1e5, lakh: 1e5, lac: 1e5, cr: 1e7, crore: 1e7}[String(m[2] || "").toLowerCase()] || 1) : null; };
 const BANDS = {morning: [5, 12], subah: [5, 12], afternoon: [12, 17], dopahar: [12, 17], evening: [17, 21], shaam: [17, 21], night: [20, 29], raat: [20, 29], overnight: [20, 29], "late night": [22, 29], "early morning": [3, 8]};
 const FILLER = new Set("show me only just sirf the a an with please pls wala wali wale ones one options option flights flight buses bus trains train results result list give dikhao batao chahiye ke kam se andar tak me mein and or departing leaving that are is in".split(" "));
-const KNOWN = /\b(under|below|less than|upto|up to|max|within|budget|above|over|more than|min|cheap|cheapest|sasta|sabse sasta|fastest|quickest|earliest|latest|morning|subah|afternoon|dopahar|evening|shaam|night|raat|overnight|before|after|non.?stop|direct|ac|non.?ac|sleeper|seater|veg|non.?veg|refundable|rated|top rated)\b/i;
+const KNOWN = /\b(available|availability|avl|confirmed|confirm|seats?|berths?|waitlist|tickets?|under|below|less than|upto|up to|max|within|budget|above|over|more than|min|cheap|cheapest|sasta|sabse sasta|fastest|quickest|earliest|latest|morning|subah|afternoon|dopahar|evening|shaam|night|raat|overnight|before|after|non.?stop|direct|ac|non.?ac|sleeper|seater|veg|non.?veg|refundable|rated|top rated)\b/i;
 export function parse(q) {
   const t = String(q).toLowerCase().trim(), r = {words: [], not: []};
   let m;
@@ -13,14 +13,15 @@ export function parse(q) {
   if ((m = t.match(/\b(before|after)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/))) { let h = +m[2]; if (m[4] === "pm" && h < 12) h += 12; if (m[4] === "am" && h === 12) h = 0; r[m[1]] = h + (+(m[3] || 0)) / 60; }
   if (/\b(cheap|cheapest|sasta|lowest price)\b/.test(t)) r.sort = "price"; if (/\b(fastest|quickest|shortest)\b/.test(t)) r.sort = "time"; if (/\b(earliest|first)\b/.test(t) && !/first one/.test(t)) r.sort = "early"; if (/\blatest\b/.test(t)) r.sort = "late";
   if (/\bnon.?stop|direct\b/.test(t)) r.words.push("non-stop");
+  if (/\b(available|availability|avl|confirmed?|seats? (left|available)|no waitlist|without waitlist|not waitlisted|milegi|mil jayegi)\b/.test(t)) r.avail = true;
   if (/\bnon.?ac\b/.test(t)) r.words.push("non-ac"); else if (/\bac\b/.test(t)) r.words.push("ac");
   for (const w of ["sleeper", "seater", "refundable"]) if (new RegExp(`\\b${w}\\b`).test(t)) r.words.push(w);
   if (/\bnon.?veg\b/.test(t)) r.not.push("veg"); else if (/\bveg\b/.test(t)) r.veg = true;
   if ((m = t.match(/\b(?:only|sirf|just)\s+([a-z][\w&.-]{1,20})\b/)) && !KNOWN.test(m[1]) && !FILLER.has(m[1]) && !/^(less|more|under|below|above|over|before|after|non|no)$/.test(m[1])) r.words.push(m[1]);
   if ((m = t.match(/\b(?:no|without|except)\s+([a-z][\w&.-]{1,20})\b/))) r.not.push(m[1]);
-  const any = r.max != null || r.min != null || r.band || r.before != null || r.after != null || r.sort || r.words.length || r.not.length || r.veg;
+  const any = r.avail || r.max != null || r.min != null || r.band || r.before != null || r.after != null || r.sort || r.words.length || r.not.length || r.veg;
   // a refinement only: every word is a refine word, a number or the one named brand; anything else is a new request
-  const left = t.replace(/(rs\.?|₹|inr)/g, " ").split(/[^\p{L}\p{N}.:-]+/u).filter(Boolean).filter(w => !FILLER.has(w) && !KNOWN.test(w) && !/^[\d,.:]+(k|l|am|pm)?$/.test(w) && !/^(am|pm|k|lakh|less|than|up|to|more|top|rated|no|without|except|before|after|late|early|non|stop|price|lowest|minimum|ke|andar|kam|se|tak)$/.test(w) && !r.words.includes(w) && !r.not.includes(w));
+  const left = t.replace(/(rs\.?|₹|inr)/g, " ").split(/[^\p{L}\p{N}.:-]+/u).filter(Boolean).filter(w => !FILLER.has(w) && !KNOWN.test(w) && !/^[\d,.:]+(k|l|am|pm)?$/.test(w) && !/^(am|pm|k|lakh|less|than|up|to|more|top|rated|no|without|except|before|after|late|early|non|stop|price|lowest|minimum|ke|andar|kam|se|tak|ones?|those|these|which|are|left|not|waitlisted|milegi|mil|jayegi|wale|wala|wali|seat|where|with|have|has|that|there|is|any|only)$/.test(w) && !r.words.includes(w) && !r.not.includes(w));
   return any && !left.length ? r : null;
 }
 const priceOf = it => { const n = String(it.price || "").replace(/[^\d.]/g, ""); return n ? +n : null; };
@@ -34,6 +35,7 @@ export function apply(items, r) {
     if (r.band && (h == null || !((h >= r.band[0] && h < r.band[1]) || (r.band[1] > 24 && h + 24 >= r.band[0] && h + 24 < r.band[1])))) return false;
     if (r.before != null && (h == null || h >= r.before)) return false; if (r.after != null && (h == null || h < r.after)) return false;
     if (r.veg && it.veg === false) return false;
+    if (r.avail && !(/\bAVL\b|available|\bCNF\b|confirmed|seats? left/i.test(it.text) || (!/\b(WL|RAC|GNWL|waitlist|sold out|full)\b/i.test(it.text) && !/\b(train|express|SL|2S|CC|3A|2A|1A)\b/i.test(it.text)))) return false;
     return r.words.every(w => has(it, w)) && !r.not.some(w => has(it, w));
   });
   const by = {price: (a, b) => (priceOf(a) ?? 1e12) - (priceOf(b) ?? 1e12), time: (a, b) => (minsOf(a) ?? 1e9) - (minsOf(b) ?? 1e9), early: (a, b) => (hourOf(a) ?? 99) - (hourOf(b) ?? 99), late: (a, b) => (hourOf(b) ?? -1) - (hourOf(a) ?? -1)}[r.sort];
@@ -42,6 +44,7 @@ export function apply(items, r) {
 }
 export function describe(r) {
   const b = []; if (r.max != null) b.push(`under ₹${r.max.toLocaleString("en-IN")}`); if (r.min != null) b.push(`above ₹${r.min.toLocaleString("en-IN")}`);
+  if (r.avail) b.push("seats available");
   if (r.band) b.push(`${r.band[0] >= 20 ? "night" : r.band[0] >= 17 ? "evening" : r.band[0] >= 12 ? "afternoon" : r.band[0] < 5 ? "early morning" : "morning"}`);
   if (r.before != null) b.push(`before ${Math.floor(r.before)}:00`); if (r.after != null) b.push(`after ${Math.floor(r.after)}:00`);
   b.push(...r.words.map(w => w === "non-stop" ? "non-stop" : `"${w}"`)); b.push(...r.not.map(w => `no ${w}`)); if (r.veg) b.push("veg");

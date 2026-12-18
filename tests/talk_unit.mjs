@@ -18,3 +18,6 @@ t("unknown honest", T.answer("who will win the election?", F).kind === "unknown"
 t("grounded ok", T.grounded("IndiGo 6E 5323 at ₹7,349 is cheapest.", b.facts)); t("grounded rejects invented price", !T.grounded("Akasa is ₹6,999.", b.facts));
 t("hinglish detect", T.hinglish("kaunsa sasta hai") && !T.hinglish("which is cheapest"));
 console.log(`talk ${ok} / ${n}`);
+{ const T2 = await import("../web/talk.js"); const TR = [{text: "Karnavati Express 13:55→20:50 · 6h 55m · 2S: WL 25", price: "₹200"}, {text: "Virbhumi Express 18:20→10:40 · 16h 20m · SL: RAC 77", price: "₹435"}, {text: "Shanti Express 23:00→08:20 · 9h 20m · SL: WL 52", price: "₹330"}];
+  const a = T2.answer("what is the availability", TR); console.log(/No confirmed seats/.test(a.text) && /Shortest waitlist: 1\. Karnavati/.test(a.text) && /RAC/.test(a.text) ? "avail ok" : "FAIL avail: " + a.text);
+  const b = T2.answer("which have seats available?", [{text: "X Exp 10:00→12:00 · 2h 0m · 3A: AVL 12", price: "₹900"}, ...TR]); console.log(/Seats available now: 1\. X Exp/.test(b.text) ? "avail2 ok" : "FAIL avail2: " + b.text); }

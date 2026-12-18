@@ -13,3 +13,8 @@ t("new request is not a refine", !R.parse("flights mumbai to delhi") && !R.parse
 t("morning flights under 5000 combined", R.apply(F, R.parse("morning flights under 5000")).length === 0);
 t("hinglish subah wali", !!R.parse("subah wali")); t("only ac", R.parse("only ac").words.includes("ac"));
 console.log(`refine ${ok} / ${n}`);
+{ const TR = [{text: "Virbhumi Express 18:20→10:40 · 16h 20m · SL: RAC 77; 1A AVL 2", price: "₹435"}, {text: "Shanti Express 23:00→08:20 · 9h 20m · SL: WL 52", price: "₹330"}, {text: "Karnavati Express 13:55→20:50 · 6h 55m · 2S: WL 25", price: "₹200"}];
+  let o = 0, m = 0; const u = (x, c) => { m++; if (c) o++; else console.log("FAIL", x); };
+  u("show available ones parses", !!R.parse("show available ones")); u("available filter", R.apply(TR, R.parse("show available ones")).map(x => x.text.split(" ")[0]).join() === "Virbhumi");
+  u("confirmed seats", !!R.parse("only confirmed seats")); u("hinglish milegi", !!R.parse("seat milegi wale")); u("not a new request", !R.parse("available flights mumbai to goa"));
+  console.log(`refine-avail ${o} / ${m}`); }

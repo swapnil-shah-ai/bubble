@@ -59,6 +59,13 @@ export function answer(q, items, shown = 6) {
     return {kind: "compare", text: `${desc(A, a - 1)}\n${desc(Bi, b - 1)}\n${parts.length ? parts.join("; ") + "." : ""}${worth}`, facts: {...facts, compare: [desc(A, a - 1), desc(Bi, b - 1)], result: parts}};
   }
   if (idx.length === 1 && /\b(about|details|more|batao|tell)\b/.test(t)) { const it = L[idx[0] - 1]; return {kind: "detail", text: `${idx[0]}. ${it.text}${it.price ? " - " + it.price : ""}`, facts: {...facts, detail: it.text}}; }
+  if (/\b(availab\w*|avl|seats?|berths?|confirm\w*|milegi|waitlist)\b/.test(t)) {
+    const av = L.map((it, i) => ({it, i})).filter(x => /\bAVL\b|\bCNF\b|available/i.test(x.it.text));
+    if (av.length) return {kind: "avail", text: `Seats available now: ${av.slice(0, 4).map(x => desc(x.it, x.i)).join("; ")}.`, facts: {...facts, available: av.map(x => desc(x.it, x.i))}};
+    const wl = L.map((it, i) => ({it, i, w: +(String(it.text).match(/\bWL\s*(\d+)/i) || [])[1]})).filter(x => x.w).sort((a, b) => a.w - b.w)[0];
+    const rac = L.map((it, i) => ({it, i})).find(x => /\bRAC\b/i.test(x.it.text));
+    return {kind: "avail", text: `No confirmed seats right now - every option is waitlisted.${rac ? ` ${desc(rac.it, rac.i)} has RAC, so you can board and share a berth.` : ""}${wl ? ` Shortest waitlist: ${desc(wl.it, wl.i)} (WL ${wl.w}).` : ""} Waitlists often clear closer to the date; Tatkal opens a day before.`, facts: {...facts, waitlisted: true}};
+  }
   if (/\b(fastest|quickest|jaldi|shortest)\b/.test(t) && fast) return {kind: "fastest", text: `Fastest: ${desc(fast.it, fast.i)}.`, facts: {...facts, fastest: desc(fast.it, fast.i)}};
   if (/\b(earliest|first one to leave|subah sabse pehle)\b/.test(t)) { const e = L.map((it, i) => ({it, i, h: depOf(it)})).filter(x => x.h != null).sort((a, b) => a.h - b.h)[0]; if (e) return {kind: "earliest", text: `Earliest: ${desc(e.it, e.i)}.`, facts: {...facts, earliest: desc(e.it, e.i)}}; }
   if (/\b(cheapest|sasta|sabse sasta|lowest|cheap)\b/.test(t) && cheap) return {kind: "cheapest", text: `Cheapest: ${desc(cheap.it, cheap.i)}.`, facts: {...facts, cheapest: desc(cheap.it, cheap.i)}};

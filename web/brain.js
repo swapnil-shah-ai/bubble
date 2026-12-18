@@ -5,11 +5,11 @@
 import { Wllama } from "./vendor/wllama/index.js";
 export const WASM = {default: "./vendor/wllama/wasm/wllama.wasm"}, COMPAT = {wasm: "./vendor/wllama-compat/wasm/wllama.wasm"};
 export function newEngine() { const w = new Wllama(WASM, {suppressNativeLog: true, allowOffline: true}); try { w.setCompat(COMPAT); } catch {} return w; }
-export const TALK = {url: "/m/qwen3.5-2b.gguf", size: "1.3 GB", name: "Qwen3.5-2B"};
+export const TALK = {url: "/m/qwen3.5-2b.gguf", size: "1.3 GB", name: "Qwen3.5-2B, a free open-source model"};
 const SYS = "You are Bubble, a personal agent on the user's own device. Re-word the given answer so it reads naturally, in at most 3 short sentences. Use ONLY the facts given. Never add a price, time, name or number that is not in the facts. Keep the option numbers.";
 export function device() {
   const ua = navigator.userAgent || "";
-  return {inApp: /FBAN|FBAV|Instagram|LinkedInApp|Snapchat|Line\/|WhatsApp|GSA\/|; wv\)/i.test(ua), mobile: /iPhone|iPad|Android|Mobile/i.test(ua),
+  return {inApp: /FBAN|FBAV|Instagram|LinkedInApp|Snapchat|Line\/|WhatsApp|GSA\/|; wv\)/i.test(ua), mobile: /iPhone|iPad|Android|Mobile/i.test(ua), ios: /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1),
     gpu: !!navigator.gpu, mem: navigator.deviceMemory || null, nano: typeof self.LanguageModel !== "undefined"};
 }
 export async function plan(crashed) {
@@ -19,6 +19,10 @@ export async function plan(crashed) {
   if (d.nano && force !== "local") try { const a = await self.LanguageModel.availability(); if (a === "available") return {engine: "nano", ready: true, d}; if (a === "downloadable" || a === "downloading") return {engine: "nano", ready: false, d}; } catch {}
   if (crashed) return {engine: "code", reason: "the model was too heavy for this device last time", d};
   if (d.inApp) return {engine: "code", reason: "in-app browser", d};
+  if (force !== "local") {   // decide by what this device can hold, never by its operating system
+    let maxBuf = 0; try { const ad = await navigator.gpu.requestAdapter(); maxBuf = ad?.limits?.maxBufferSize || 0; } catch {}
+    if (maxBuf < 1024 ** 3) return {engine: "code", reason: "this device's graphics memory is too small for the reply model", d};
+  }
   if (!d.gpu) return {engine: "code", reason: "no GPU access in this browser", d};
   if (d.mem && d.mem < 4) return {engine: "code", reason: "low memory", d};
   return {engine: "local", ready: false, d};
@@ -49,3 +53,6 @@ export async function phrase(q, ans, hinglish) {
     return out ? String(out).replace(/<think>[\s\S]*?<\/think>/g, "").trim() : null;
   } catch { busy = false; return null; }
 }
+
+// Free the stored chat model (only when the user taps the button that offers it).
+export async function forget() { const w = newEngine(); try { await w.cacheManager.delete(new URL(TALK.url, location.href).href); return true; } catch { return false; } }

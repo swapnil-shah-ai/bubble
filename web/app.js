@@ -72,6 +72,7 @@ function setPool(items, render, title, by) { pool = {items: items || [], render:
 function showRefined(q, rf) {
   const r = pool.r ? {...pool.r, ...rf, words: [...new Set([...(pool.r.words || []), ...rf.words])], not: [...new Set([...(pool.r.not || []), ...rf.not])]} : rf;
   const got = R.apply(pool.items, r), what = R.describe(r);
+  if (!got.length && rf.avail) { chat("what is the availability"); return; }   // nothing confirmed: say what the waitlist looks like instead
   if (!got.length) { const prices = pool.items.map(i => +String(i.price || "").replace(/[^\d.]/g, "")).filter(Boolean);
     say(`None of the ${pool.items.length} results${pool.by ? " from " + pool.by : ""} match ${what}.${rf.max != null && prices.length ? ` Lowest is ₹${Math.min(...prices).toLocaleString("en-IN")}.` : ""} Say another filter, or ask afresh.`, "bot"); return; }
   pool.r = r; out.appendChild(el("div", "rtitle", `${pool.title ? pool.title.replace(/ - cheapest first.*$| - \d+ found.*$/, "") + " · " : ""}${what} - ${got.length} of ${pool.items.length}`));
@@ -154,7 +155,6 @@ async function handle(q) {
   const rf = pool.items.length ? R.parse(q) : null;
   if (rf) { showRefined(q, rf); return; }
   if (T.isChat(q, pool.items.length > 0)) { chat(q); return; }
-  setPool([]);   // a new request: old results can no longer be filtered
   const my = ++current; window.__busy++;
   const prev = lock; let release; lock = new Promise(r => release = r); await Promise.race([prev, new Promise(r => setTimeout(r, 15000))]);
   const status = say("Understanding…", "dim"), t0 = performance.now(); let shown = false;
@@ -188,7 +188,9 @@ async function chat(q) {
   // the model may only re-word single-fact answers, must name the same option, and must add no number; comparisons stay as code wrote them
   if (BR.ready() && ["cheapest", "fastest", "earliest", "term", "flag", "detail"].includes(a.kind) && !slowTalk) {
     const key = (a.text.match(/^(?:Cheapest|Fastest|Earliest): (?:\d+\. )?([^,(]+?)(?: \(| at |,)/) || [])[1];
+    pref.set("bubble.loading", "talk");   // if the page dies while the model replies, next visit knows and stops using it
     const out = await BR.phrase(q, a, T.hinglish(q)), secs = (performance.now() - t0) / 1000;
+    pref.set("bubble.loading", null);
     if (!out && secs > 14) slowTalk = true;   // too slow on this device: keep the instant code answers
     if (out && T.grounded(out, a.facts) && (!key || out.toLowerCase().includes(key.trim().toLowerCase()))) { line.textContent = out; trace.textContent = `How Bubble did this: facts worked out by code, worded by the on-device model · ${secs.toFixed(1)} s · nothing sent anywhere`; }
   } else offerTalk();
@@ -199,7 +201,7 @@ async function offerTalk() {
   brainPlan = brainPlan || await BR.plan(pref.get("bubble.talkcrash"));
   if (brainPlan.engine === "code") return;
   const d = say(brainPlan.engine === "nano" ? "Want me to reply more naturally? I can use the AI model built into Chrome. It runs on this device; nothing is sent anywhere." :
-    `Want me to reply more naturally? It needs a one-time ${BR.TALK.size} download of an open AI model (${BR.TALK.name}) that runs on this device - nothing you type leaves it. Best on Wi-Fi; you can keep using Bubble while it downloads.`, "dim");
+    `Want me to reply more naturally? It needs a one-time ${BR.TALK.size} download of a model (${BR.TALK.name}) that runs on this device - nothing you type leaves it. Best on Wi-Fi; you can keep using Bubble while it downloads.`, "dim");
   button(d, "Yes, set it up", () => { d.remove(); startTalk(); });
   button(d, "Not now", () => { d.remove(); pref.set("bubble.talk", "no"); });
 }
@@ -446,7 +448,14 @@ async function boot() {
   await Promise.race([checkAgents(), new Promise(r => setTimeout(r, 4000))]);
   chips(intro);
   if (pref.get("bubble.ears")) loadEars(true).catch(() => {});
-  if (pref.get("bubble.talk") === "on") setTimeout(() => startTalk(true).catch(() => {}), 3000);
+  if (pref.get("bubble.talk") === "on" || pref.get("bubble.talkcrash")) setTimeout(async () => {
+    const p = await BR.plan(pref.get("bubble.talkcrash"));
+    if (p.engine !== "code") { if (pref.get("bubble.talk") === "on") startTalk(true).catch(() => {}); return; }
+    pref.set("bubble.talk", null);   // this device can't run it: say so once and offer to free the space - nothing is deleted without a tap
+    const d = say(`The ${BR.TALK.size} reply model downloaded earlier is too heavy for this device, so Bubble won't use it here and keeps answering on its own. Want to free that space?`, "dim");
+    button(d, "Free 1.3 GB", async () => { d.textContent = (await BR.forget()) ? "Done - the space is freed." : "Couldn't free it from here; clearing this site's data in browser settings removes it."; });
+    button(d, "Keep it", () => d.remove());
+  }, 1500);
 }
 $("#f").onsubmit = e => { e.preventDefault(); const q = inp.value; inp.value = ""; handle(q); };
 boot();
