@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bubble · on-device model test</title>
+<style>
+body{background:#000;color:#ddd;font:15px/1.5 ui-monospace,Menlo,Consolas,monospace;margin:0;padding:16px;max-width:720px}
+h1{font-size:16px;color:#fff;margin:0 0 12px}button{font:inherit;background:#222;color:#fff;border:1px solid #555;border-radius:6px;padding:8px 12px;margin:4px 8px 4px 0}
+button:disabled{opacity:.4}.dim{color:#888}.ok{color:#7d7}.bad{color:#f77}pre{white-space:pre-wrap;background:#111;padding:8px;border-radius:6px;margin:6px 0}
+</style></head><body>
+<h1>Bubble · on-device model test</h1>
+<p class="dim">Checks whether this phone or laptop can run Bubble's reply model. Nothing you type is used, and nothing leaves this device.</p>
+<div id="dev"></div>
+<div id="note"></div>
+<button id="t2">Test small model (520 MB)</button><button id="t4">Test larger model (1.1 GB)</button>
+<div id="out"></div>
+<script type="module">
+const $ = s => document.querySelector(s), out = $("#out");
+const line = (t, c = "") => { const p = document.createElement("p"); p.className = c; p.textContent = t; out.appendChild(p); return p; };
+const TIER = {
+  "b2-2b": {repo: "b2-2b", shards: ["bonsai2-2b-q2g128.safetensors"], cfg: "QWEN35_2B_CONFIG", label: "small model (520 MB)"},
+  "b2-4b": {repo: "b2-4b", shards: ["bonsai2-4b-q2g128.safetensors"], cfg: "QWEN35_4B_CONFIG", label: "larger model (1.1 GB)"}};
+const SYS = `You are Bubble, a personal agent on the user's own device. The user is looking at numbered results (JSON) from a company's agent. Reply with exactly one JSON action:
+{"action":"pick","by":<field>,"order":"lowest"|"highest","where":[conditions]} | {"action":"filter","where":[conditions]} | {"action":"compare","items":[n,n]} | {"action":"answer","text":...} | {"action":"ask_agent","question":...} | {"action":"new_search","query":...} | {"action":"clarify","text":...}
+A condition is {"field":...,"op":"eq"|"in"|"lt"|"gt","value":...}. Classes 1A, 2A, 3A, CC are AC; SL, 2S are not. AVL = seats available.`;
+const RESULTS = `Last request: trains Mumbai to Ahmedabad tomorrow
+Results from the train agent:
+1. {"name":"Shatabdi Express","departs":"06:20","duration_min":380,"class":"CC","status":"WL 80","price":1400}
+2. {"name":"Karnavati Express","departs":"13:55","duration_min":415,"class":"2S","status":"WL 24","price":200}
+3. {"name":"Vande Bharat Express","departs":"15:45","duration_min":330,"class":"CC","status":"AVL 40","price":1385}
+4. {"name":"Gujarat Mail","departs":"22:00","duration_min":465,"class":"3A","status":"RAC 7","price":790}`;
+const QS = [["which is the cheapest?", o => o.action === "pick" && o.by === "price"], ["just give me CC and 3A", o => o.action === "filter"], ["what's the refund policy?", o => o.action === "ask_agent"]];
+
+// what this device reports (shown so a screenshot tells us everything)
+let gpu = "no";
+try { const a = await navigator.gpu?.requestAdapter(); if (a) gpu = `yes · max buffer ${Math.round(a.limits.maxBufferSize / 1048576)} MB`; } catch {}
+$("#dev").innerHTML = `<pre>Browser: ${navigator.userAgent.replace(/\(KHTML.*$/, "").slice(0, 120)}\nGraphics (WebGPU): ${gpu}\nMemory hint: ${navigator.deviceMemory ? navigator.deviceMemory + " GB" : "not given"}</pre>`;
+// if the page reloaded during a test, say so once
+const crashed = localStorage.getItem("lab.running");
+if (crashed) { $("#note").innerHTML = `<p class="bad">Last test stopped: the page reloaded while running the ${TIER[crashed]?.label || crashed}. This device ran out of memory for it.</p>`; localStorage.removeItem("lab.running"); }
+if (gpu === "no") { line("This browser has no WebGPU, so the model can't run here. Bubble still works without it.", "bad"); $("#t2").disabled = $("#t4").disabled = true; }
+
+async function test(id) {
+  const t = TIER[id]; $("#t2").disabled = $("#t4").disabled = true; out.textContent = "";
+  localStorage.setItem("lab.running", id);
+  try {
+    const M = await import("/vendor/mentria-js/mentria.js"), e = new M.MentriaEngine("/vendor/mentria-js/worker.js");
+    const bar = line(`Downloading the ${t.label}… 0%`, "dim");
+    e.onProgress = p => { if (p && p.total) bar.textContent = `Downloading the ${t.label}… ${Math.round(100 * Math.min(1, p.loaded / p.total))}%`; };
+    const t0 = performance.now(); await e.init();
+    const base = location.origin + "/mm/" + t.repo + "/";   // served from Bubble's own address: no cross-site download for the browser to block
+    await e.loadModel({modelUrl: base, shards: t.shards, config: M[t.cfg], allowTiedEmbed: true, tokenizerUrl: base, weightUpload: "writeBuffer", streamingLoad: true});
+    bar.textContent = `Loaded in ${Math.round((performance.now() - t0) / 1000)} s.`;
+    let ok = 0, speeds = [];
+    for (const [q, good] of QS) {
+      let txt = "", n = 0; const s = performance.now();
+      await e.generate({messages: [{role: "system", content: SYS}, {role: "user", content: RESULTS + "\n\nUser's new message: " + q}], maxTokens: 120, temperature: 0, topK: 1, topP: 1,
+        repetitionPenalty: 1.0, enableThinking: false, assistantPrefix: '{"action":"'}, ev => { if (typeof ev.token === "string" && !/^<\|[^|]*\|>$/.test(ev.token)) { txt += ev.token; n++; } });
+      const secs = (performance.now() - s) / 1000; speeds.push(n / secs);
+      const raw = txt.trim().startsWith("{") ? txt.trim() : '{"action":"' + txt.trim();
+      let o = null; try { o = JSON.parse(raw.slice(0, raw.lastIndexOf("}") + 1)); } catch {}
+      const pass = !!(o && good(o)); ok += pass;
+      line(`${pass ? "✓" : "✗"} "${q}" · ${secs.toFixed(1)} s`, pass ? "ok" : "bad"); const pre = document.createElement("pre"); pre.textContent = raw.slice(0, 220); out.appendChild(pre);
+    }
+    localStorage.removeItem("lab.running");
+    line(`Result: ${ok}/3 right · about ${Math.round(speeds.reduce((a, b) => a + b, 0) / speeds.length)} words per second. Please send a screenshot.`, ok === 3 ? "ok" : "");
+    try { e.terminate?.(); } catch {}
+  } catch (err) { localStorage.removeItem("lab.running"); line("The model couldn't run here: " + String(err && err.message || err).slice(0, 160), "bad"); }
+  $("#t2").disabled = $("#t4").disabled = gpu === "no";
+}
+$("#t2").onclick = () => test("b2-2b"); $("#t4").onclick = () => test("b2-4b");
+</script>
+</body></html>

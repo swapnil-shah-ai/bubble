@@ -11,12 +11,15 @@ import * as R from "./refine.js";
 import * as T from "./talk.js";
 import * as BR from "./brain.js";
 import * as RT from "./router.js";
+import * as L from "./llm.js";
+import * as H from "./harness.js";
+import * as CX from "./ctx.js";
 
 const CFG = Object.assign({relay: ""}, window.BUBBLE_CONFIG || {});
 const WASM = {default: "./vendor/wllama/wasm/wllama.wasm"};
 const EARS = {id: "ears", label: "the understanding download", url: "/m/embeddinggemma.gguf"};
 const $ = s => document.querySelector(s), out = $("#out"), inp = $("#in");
-const store = {getItem: k => { try { return localStorage.getItem(k); } catch { return null; } }, setItem: (k, v) => { try { localStorage.setItem(k, v); } catch {} }};
+const store = {getItem: k => { try { return localStorage.getItem(k); } catch { return null; } }, setItem: (k, v) => { try { localStorage.setItem(k, v); } catch {} }, removeItem: k => { try { localStorage.removeItem(k); } catch {} }};
 const memory = new Memory(store);
 AG.useStore(store); AG.setRelay(CFG.relay);
 const pref = {get: k => { try { return JSON.parse(store.getItem(k)); } catch { return null; } }, set: (k, v) => store.setItem(k, JSON.stringify(v))};
@@ -69,14 +72,26 @@ function trace(r, L, ms) {
 }
 // ---- every answer's full list stays on this device so any follow-up can filter it (refine.js), whichever agent it came from
 const SHOW = 6; let pool = {items: [], render: card, title: "", by: "", r: null};
-function setPool(items, render, title, by) { pool = {items: items || [], render: render || card, title: title || "", by: by || "", r: null}; }
+function setPool(items, render, title, by) { pool = {items: items || [], render: render || card, title: title || "", by: by || "", r: null}; savePool(); }
+// the last results stay on this device for 24 hours, so a follow-up still works after the browser closes; age is always shown
+const POOL_KEY = "bubble.lastResults", POOL_MS = 24 * 3600e3;
+function savePool() { try { if (pool.items.length) store.setItem(POOL_KEY, JSON.stringify({items: pool.items.slice(0, 40), title: pool.title, by: pool.by, r: pool.r, q: lastQ, t: Date.now()})); } catch {} }
+function restorePool() {
+  try { const s = JSON.parse(store.getItem(POOL_KEY) || "null"); if (!s) return null;
+    if (Date.now() - s.t > POOL_MS) { store.removeItem(POOL_KEY); return null; }
+    pool = {items: s.items, render: card, title: s.title, by: s.by, r: s.r}; return s; } catch { return null; }
+}
+const ago = t => { const m = Math.round((Date.now() - t) / 60e3); return m < 2 ? "just now" : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
 function showRefined(q, rf) {
-  const r = pool.r ? {...pool.r, ...rf, words: [...new Set([...(pool.r.words || []), ...rf.words])], not: [...new Set([...(pool.r.not || []), ...rf.not])]} : rf;
+  // filters build on each other ("under 500" then "morning"), except a new class choice replaces the old one ("CC and 3A" then "only sleeper")
+  const CLS_W = ["ac", "non-ac", "sleeper"], newCls = rf.cls || rf.tatkal || rf.words.some(w => CLS_W.includes(w));
+  const prev = pool.r && newCls ? {...pool.r, cls: null, tatkal: false, words: (pool.r.words || []).filter(w => !CLS_W.includes(w))} : pool.r;
+  const r = prev ? {...prev, ...Object.fromEntries(Object.entries(rf).filter(([, v]) => v != null && v !== false)), words: [...new Set([...(prev.words || []), ...rf.words])], not: [...new Set([...(prev.not || []), ...rf.not])]} : rf;
   const got = R.apply(pool.items, r), what = R.describe(r);
   if (!got.length && rf.avail) { chat("what is the availability"); return; }   // nothing confirmed: say what the waitlist looks like instead
   if (!got.length) { const prices = pool.items.map(i => +String(i.price || "").replace(/[^\d.]/g, "")).filter(Boolean);
     say(`None of the ${pool.items.length} results${pool.by ? " from " + pool.by : ""} match ${what}.${rf.max != null && prices.length ? ` Lowest is ₹${Math.min(...prices).toLocaleString("en-IN")}.` : ""} Say another filter, or ask afresh.`, "bot"); return; }
-  pool.r = r; out.appendChild(el("div", "rtitle", `${pool.title ? pool.title.replace(/ - cheapest first.*$| - \d+ found.*$/, "") + " · " : ""}${what} - ${got.length} of ${pool.items.length}`));
+  pool.r = r; savePool(); out.appendChild(el("div", "rtitle", `${pool.title ? pool.title.replace(/ - cheapest first.*$| - \d+ found.*$/, "") + " · " : ""}${what} - ${got.length} of ${pool.items.length}`));
   const shown = got.slice(0, SHOW); for (const it of shown) out.appendChild(pool.render(it)); lastItems = shown.filter(x => x.act || x.raw);
   say(`How Bubble did this: filtered the last answer on this device · ${pool.items.length} results checked · no new request sent to anyone${got.length > SHOW ? ` · showing ${SHOW} of ${got.length}` : ""}`, "trace"); scroll();
 }
@@ -88,7 +103,7 @@ function showLive(r, ms) {
   for (const it of shown) out.appendChild(card(it));
   if ((L.items || []).length > SHOW) say(`Showing ${SHOW} of ${L.items.length}. Narrow it down: 'only morning', 'under 5000', 'non-stop', 'fastest'.`, "dim");
   if (L.note) say(L.note, "dim");
-  if (L.items?.length) trace(r, L, ms);
+  if (L.items?.length) { trace(r, L, ms); if (L.items.length > 1) setTimeout(() => offerBrain(true), 1200); }
   if (lastItems.length > 1) say(L.kind === "property" ? "Say 'open 2' to see one on the listing site." : "Say 'book 2' or 'cheapest' to pick one.", "dim");
   lastKind = L.kind || "";
   scroll();
@@ -97,6 +112,7 @@ let lastKind = "";
 const ORD = {first: 1, pehla: 1, pehli: 1, "1st": 1, second: 2, dusra: 2, dusri: 2, "2nd": 2, third: 3, teesra: 3, "3rd": 3, last: -1, cheapest: "c", sasta: "c", sabse: "c"};
 function pickFromLast(q) {           // "book", "book 2", "pehla wala book karo", "cheapest one" -> that result from the last answer
   const t = q.toLowerCase().trim();
+  if (!lastItems.length && pool.items.length) lastItems = (pool.r ? R.apply(pool.items, pool.r) : pool.items).slice(0, SHOW).filter(x => x.act || x.raw);   // "book 2" refers to what's on screen
   if (!lastItems.length || !/^(book|order|buy|add|le lo|karo|confirm|go ahead|open)\b|\b(book|order|buy) (karo|kar do|it|this|that)\b|\b(wala|wali|one|number|no\.?)\b|^\d$|^cheapest$/.test(t)) return null;
   const rest = t.replace(/\b(book|order|buy|add|le|lo|karo|kar|do|confirm|go|ahead|open|it|this|that|wala|wali|wale|one|number|no|the|please|pls|ye|yeh|isko|usko|first|pehla|pehli|second|dusra|dusri|third|teesra|last|cheapest|sasta|sabse|1st|2nd|3rd|\d)\b/g, "").replace(/[^\p{L}]/gu, "");
   if (rest) return null;                                   // "night wali sleeper" has its own words: a refinement, not a pick
@@ -104,6 +120,7 @@ function pickFromLast(q) {           // "book", "book 2", "pehla wala book karo"
   if (!n) for (const [w, v] of Object.entries(ORD)) if (new RegExp("\\b" + w + "\\b").test(t)) { n = v; break; }
   const withPrice = lastItems.map(x => ({x, p: +String(x.price).replace(/[^\d]/g, "")}));
   const it = n === "c" ? withPrice.sort((a, b) => a.p - b.p)[0]?.x : n === -1 ? lastItems.at(-1) : lastItems[(+n || 1) - 1];
+  if (!it && +n > lastItems.length) return {missing: +n};
   return it ? {it, guessed: !n} : null;
 }
 
@@ -147,6 +164,7 @@ async function handle(q, opt = {}) {
     return; }
   if (/^(disconnect|logout|log out)\b/i.test(q)) { AG.AGENTS.forEach(AG.disconnect); say("Disconnected every app. Bubble holds no app access on this device.", "bot"); return; }
   const pick = pickFromLast(q);
+  if (pick?.missing) { say(`Only ${lastItems.length} result${lastItems.length > 1 ? "s are" : " is"} on screen. Say 'book 1'${lastItems.length > 1 ? ` to 'book ${lastItems.length}'` : ""}, or ask afresh.`, "bot"); return; }
   if (pick && pick.it.act?.book) { bookTable(pick.it.act.book, prevQ || q); return; }
   if (pick) {
     const {it, guessed} = pick, d = say(`${guessed ? "The first one" : "This one"}: ${it.text} ${it.price || ""}\n${lastKind === "property" ? "It opens the listing on the site that has it - contact the owner or builder there, and never pay a token amount before visiting." : "Bubble can't log in or pay for you, so it opens the exact page - you finish there (seat, details, payment)."}${guessed ? (lastKind === "property" ? " Want another? Say 'open 2'." : " Want another? Say 'book 2' or 'cheapest'.") : ""}`, "bot");
@@ -157,8 +175,12 @@ async function handle(q, opt = {}) {
   if (rf) { showRefined(q, rf); return; }
   if (pool.items.length && !opt.fresh) {
     const r = await routeQ(q);
-    if (r && r.sure && r.kind !== "new") { chat(q, r.kind); return; }
-    if (r && !r.sure && !T.isChat(q, true)) { clarify(q, r); return; }
+    if (r && r.sure && r.kind !== "new" && r.kind !== "best") { chat(q, r.kind); return; }    // fast lane: known follow-ups answered by code at once
+    if (!L.ready() && brainBusy && brainPromise && !(r && r.sure && r.kind === "new" && r.p > 0.8)) {   // still getting ready: wait for it rather than guess
+      const w = say("Bubble's intelligence is almost ready - one moment…", "dim"); await Promise.race([brainPromise.catch(() => {}), new Promise(z => setTimeout(z, 90000))]); w.remove(); }
+    if (L.ready() && !(r && r.sure && r.kind === "new" && r.p > 0.8) && await think(q)) return;   // everything else: the on-device intelligence
+    if (r && r.sure && r.kind === "best") { chat(q, "best"); return; }
+    if (r && !r.sure && !T.isChat(q, true)) { clarify(q, r); if (!L.ready()) offerBrain(); return; }
     if (!(r && r.sure && r.kind === "new") && T.isChat(q, true)) { chat(q); return; }
   } else if (!opt.fresh && T.isChat(q, false)) { chat(q); return; }
   const my = ++current; window.__busy++;
@@ -172,17 +194,80 @@ async function handle(q, opt = {}) {
     if (r.live && r.kind !== "connect") { showLive(r, performance.now() - t0);
       if (r.live.items?.length && FD.WANTS_ACT.test(q) && !r.live.items.some(i => i.act?.book)) await offerAgents(q, r.form || {}, false, true);
       return; }
-    const unclear = /couldn't tell|didn't get/i.test(r.text || ""), canOffer = r.kind !== "refused" && r.kind !== "help" && !/^(memory|forget|remember)/i.test(q);
+    const unclear0 = /couldn't tell|didn't get/i.test(r.text || "");
+    if (unclear0 && !shown && pool.items.length && L.ready() && !opt.fresh && await think(q)) return;   // e.g. "same for sunday": the intelligence rebuilds the full request
+    const unclear = unclear0, canOffer = r.kind !== "refused" && r.kind !== "help" && !/^(memory|forget|remember)/i.test(q);
     if (!shown && !(unclear && canOffer)) { say(r.text || "", r.kind === "refused" ? "err" : "bot"); if (r.links?.length) linkButtons(r.links); }
     const offered = canOffer ? await offerAgents(q, r.form || {}, r.kind === "links" && !["finance", "status"].includes(r.form?.need) && !FD.WANTS_ACT.test(q)) : false;
     if (!offered && unclear && canOffer && !shown) say(r.text || "", "bot");
     if (!offered && (r.kind === "help" || unclear)) chips(out);
-    if (unclear) offerDownload();
+    if (unclear) offerBrain();
   } catch (e) { status.remove(); say(friendly(e), "err"); }
   finally { window.__busy--; release(); }
 }
 
 
+
+// ---- the on-device intelligence: reads the message with the context (ctx.js), proposes one action; the harness (harness.js)
+// checks it against the results and carries it out. Nothing is sent anywhere; a proposal the harness can't verify is dropped.
+const PICKED = {price: ["Cheapest", "Most expensive"], duration_min: ["Fastest", "Slowest"], departs: ["Earliest", "Latest"], arrives: ["Arrives first", "Arrives last"], carpet_sqft: ["Smallest", "Biggest"], rating: ["Lowest rated", "Best rated"], eta_min: ["Quickest delivery", "Slowest delivery"]};
+async function think(q) {
+  const list = pool.r ? R.apply(pool.items, pool.r) : pool.items;
+  const c = CX.build({q, items: list, title: pool.title, by: pool.by, memory}), status = say("Thinking on this phone…", "dim");
+  let res;
+  try { res = H.run(H.parse(await L.propose(CX.SYS, c.user, CX.PREFIX)), c.fields, q); }
+  catch (e) { status.remove(); if (/slow/.test(e.message)) say("That took too long on this phone, so Bubble answered without its intelligence.", "dim"); return false; }
+  status.remove();
+  const done = () => { say("Understood on this phone by Bubble's intelligence · checked against the results by code · nothing sent", "trace"); scroll(); return true; };
+  if (res.type === "pick") { const it = c.shown[res.index], asked = /cheap|sast|price|fare|fast|jaldi|quick|early|pehle|late|big|bada|small|rating|rated|deliver/i.test(q);
+    const conds = res.where.map(w => w.field === "ac" ? (w.value ? "AC" : "non-AC") : `${w.field} ${Array.isArray(w.value) ? w.value.join("/") : w.value}`);
+    const lab = asked ? (PICKED[res.by] || [`Lowest ${res.by}`, `Highest ${res.by}`])[res.order === "highest" ? 1 : 0] + (conds.length ? ` (${conds.join(", ")})` : "")
+      : `Bubble's pick (${[...conds, `${res.order} ${res.by.replace("_min", "").replace("carpet_sqft", "size")}`].join(", ")})`;
+    say(`${lab}: ${res.index + 1}. ${it.text} ${it.price || ""}`, "bot");
+    out.appendChild(pool.render(it)); lastItems = [it].filter(x => x.act || x.raw); return done(); }
+  if (res.type === "filter") { if (!res.indices.length) { say(`None of the ${c.shown.length} results match that. Say another filter, or ask afresh.`, "bot"); return done(); }
+    out.appendChild(el("div", "rtitle", `${res.indices.length} of ${c.shown.length}`)); const its = res.indices.map(i => c.shown[i]); for (const it of its) out.appendChild(pool.render(it));
+    lastItems = its.filter(x => x.act || x.raw); return done(); }
+  if (res.type === "none") { say("None of the results match that.", "bot"); return done(); }
+  if (res.type === "compare") { chat(`compare ${res.indices.map(i => i + 1).join(" and ")}`, "compare"); return true; }
+  if (res.type === "answer") { say(res.text, "bot"); return done(); }
+  if (res.type === "clarify") return false;   // unsure: let Bubble's normal handling try before asking the user anything
+  if (res.type === "ask_agent") { const url = (c.shown.find(x => x.act?.url) || {}).act?.url;
+    const d = say(`That isn't in these results. ${pool.by || "The company"} would know: "${res.question}"${url ? " - it's usually on their page." : ""}`, "bot");
+    if (url) { d.appendChild(el("br")); d.appendChild(link(`Open ${pool.by || "their page"}`, url)); } return done(); }
+  if (res.type === "new_search") { handle(res.query, {fresh: true}); return true; }
+  return false;   // invalid: the harness refused it, so the code path answers instead
+}
+// one offer, sized for this device; the download runs while the user keeps going
+async function offerBrain(after = false) {
+  if (L.ready() || brainBusy || pref.get("bubble.brain.offered") || BR.device().inApp) return;
+  const t = await L.choose(); if (!t) return;
+  pref.set("bubble.brain.offered", true);
+  const dev = BR.device().mobile ? "phone" : "device";
+  const d = say(`Picked for this ${dev}: Bubble's intelligence, ${t.size} - the most capable one that runs smoothly here. It lets Bubble understand follow-ups in your own words. One-time download, stays on this ${dev}. Best on Wi-Fi.`, "dim");
+  button(d, `Download intelligence (${t.size})`, () => { d.remove(); startBrain(t); });
+}
+let brainBusy = false, brainPromise = null;
+// progress as bubbles: each one fills as the download moves, then they float up and pop when the intelligence is ready
+(() => { const st = document.createElement("style"); st.textContent = `
+.brain{margin:8px 0}.brain .row{display:flex;gap:6px;margin:6px 0}.brain .b{width:16px;height:16px;border-radius:50%;border:1.5px solid #6cf;opacity:.5;transition:all .6s}
+.brain .b.on{background:radial-gradient(circle at 35% 35%,#bff,#39f);opacity:1;animation:float 2.4s ease-in-out infinite}
+.brain.done .b{animation:pop .7s forwards}@keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px)}}
+@keyframes pop{60%{transform:translateY(-14px) scale(1.25);opacity:1}100%{transform:translateY(-22px) scale(0);opacity:0}}`; document.head.appendChild(st); })();
+function bubbles(t) {
+  const box = el("div", "brain"), txt = el("div", "line dim", ""), row = el("div", "row"), N = 12;
+  for (let i = 0; i < N; i++) { const b = el("span", "b"); b.style.animationDelay = (i * 0.15) + "s"; row.appendChild(b); }
+  box.append(row, txt); out.appendChild(box); scroll();
+  const set = (f, prep) => { [...row.children].forEach((b, i) => b.classList.toggle("on", i < Math.round(f * N)));
+    txt.textContent = prep ? `Preparing Bubble's intelligence on this device · ${Math.round(f * 100)}% · almost there` : `Getting Bubble's intelligence for this device (${t.size}) · ${Math.round(f * 100)}% · keep chatting meanwhile`; };
+  set(0); return {set, done: m => { box.classList.add("done"); setTimeout(() => { row.remove(); txt.textContent = m; }, 750); }, fail: m => { row.remove(); txt.textContent = m; }};
+}
+async function startBrain(t, quiet = false) {
+  brainBusy = true; const ui = quiet ? null : bubbles(t);
+  try { brainPromise = L.load(t, (f, prep) => ui?.set(f, prep)); await brainPromise; ui?.done("Ready. Bubble now understands follow-ups in your own words, right on this device."); }
+  catch (e) { ui?.fail(/Quota|space|storage/i.test(String(e?.message)) ? "This browser won't save it (private mode or full storage). Bubble still works." : "The download stopped. Bubble still works. Try again on Wi-Fi."); }
+  finally { brainBusy = false; }
+}
 
 // ---- conversation about the last answer: the router (on this device) picks what is being asked; code works out every fact
 async function routeQ(q) {
@@ -200,7 +285,7 @@ function chat(q, kind = null) {
   if (!a) { say("Search for something first, like a flight or a train. Then ask me about the results.", "bot"); return; }
   say(a.text, "bot");
   say("Worked out on this phone from the results above · nothing sent", "trace");
-  if (a.kind === "unknown" && !ears) offerDownload();
+  if (a.kind === "unknown" && !L.ready()) offerBrain();
   scroll();
 }
 // ---- what Bubble keeps on this phone, always visible in the panel, each removable with one tap
@@ -430,7 +515,9 @@ async function openPanel(which) {
     body.appendChild(el("p", "dim", "All of it is stored only in this browser on this device.")); button(body, "Forget everything", () => { memory.forget("everything"); openPanel("memory"); });
     body.appendChild(el("h2", "", "On this phone")); const ms = await storedModels();
     if (!ms.length) body.appendChild(el("p", "dim", "No models saved. Bubble works without them."));
-    for (const m of ms) { const row = el("p", "", `${m.name} · ${gb(m.size)}. ${m.why} `); button(row, "Remove", async () => { await removeModel(m); openPanel("memory"); }); body.appendChild(row); } }
+    for (const m of ms) { const row = el("p", "", `${m.name} · ${gb(m.size)}. ${m.why} `); button(row, "Remove", async () => { await removeModel(m); openPanel("memory"); }); body.appendChild(row); }
+    for (const s of await L.stored()) { const row = el("p", "", `Bubble's intelligence · ${gb(s.bytes)}. Understands follow-ups on this device. `); button(row, "Remove", async () => { await L.remove(s); openPanel("memory"); }); body.appendChild(row); }
+    if (!ms.length && (await L.stored()).length) body.querySelector("p.dim:last-of-type")?.remove(); }
   p.style.display = "block"; p.scrollTop = 0;
 }
 $("#pclose").onclick = () => { $("#panel").style.display = "none"; inp.focus(); };
@@ -448,10 +535,16 @@ async function boot() {
   const crashed = pref.get("bubble.loading");
   if (crashed === "talk") { pref.set("bubble.loading", null); pref.set("bubble.talkcrash", true); pref.set("bubble.talk", null); say("This phone ran short of memory last time, so Bubble stopped using that model. Everything else works.", "dim"); }
   else if (crashed) { pref.set("bubble.loading", null); pref.set("bubble.ears", null); say("This phone ran short of memory last time, so Bubble skipped the download. Everything else works.", "dim"); }
-  window.__bubble = {C, memory, ready: () => !!ears, loadEars, handle, healthy};
+  const back = restorePool();
+  if (back) { const d = say(`Your ${(back.title.replace(/ - .*$/, "") || "last results").replace(/^./, c => c.toLowerCase())} from ${ago(back.t)} ${back.items.length > 1 ? "are" : "is"} still here. Ask about them, or refresh for live prices and seats.`, "dim");
+    if (back.q) button(d, "Refresh", () => { d.remove(); handle(back.q, {fresh: true}); }); }
+  const llmCrash = L.checkCrash();
+  if (llmCrash) say("Last time this device ran out of memory with Bubble's intelligence, so Bubble will offer a smaller one. Everything else works.", "dim");
+  window.__bubble = {C, memory, ready: () => !!ears, loadEars, handle, healthy, L, think, startBrain, bubbles};
   await Promise.race([checkAgents(), new Promise(r => setTimeout(r, 4000))]);
   chips(intro);
   if (pref.get("bubble.ears")) loadEars(true).catch(() => {});
+  if (L.wasOn()) { const t = L.TIERS.find(x => x.id === L.wasOn()); if (t) startBrain(t, true); }   // already on this device: load it quietly
   RT.load(!!pref.get("bubble.ears")).catch(() => {});
   setTimeout(async () => {   // the 1.3 GB reply model is retired: if one is saved here, say so once and let the user remove it
     const old = (await storedModels()).find(m => m.name === "Old reply model"); if (!old || pref.get("bubble.oldkept")) return;

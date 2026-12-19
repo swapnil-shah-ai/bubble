@@ -159,6 +159,7 @@ async function trains(f, q, log, o) {
   if (typeof r === "string") return {text: `Yaanmitra didn't know ${cityOf(from)} or ${cityOf(to)} - try the city name (e.g. Mumbai, not Borivali).`, items: []};
   const tr = (r.modes || []).find(m => m.mode === "train"), other = (r.modes || []).filter(m => m.mode !== "train" && m.priceFrom).map(m => `${m.mode} from ${rupee(m.priceFrom)}`);
   const items = (tr?.options || []).filter(x => !left(x)).slice(0, 40).map(x => ({text: `${x.title} · ${hm(x.depart)}→${hm(x.arrive)} · ${dur(x.durationMin)}${x.priceNote ? " · " + x.priceNote : ""}`, price: rupee(x.price),
+    classes: (x.classes || []).filter(c => c && c.name && c.price).map(c => ({name: String(c.name), price: +c.price})),   // every class this train runs, with its fare
     act: {label: "Book", url: x.bookingLinks?.[0]?.url || x.source?.url}}));
   return {by: "Yaanmitra", title: `Trains ${cityOf(from)} → ${cityOf(to)}, ${nice(date)}${tr ? ` - ${tr.count} found` : " - none found"} (seat status live${r.data === "snapshot" ? ", checked recently" : ""})${f.from ? "" : o.homeNote || ""}`, items,
     note: `${rolled ? "Today's trains have left, so these are tomorrow's. " : ""}WL = waitlist, AVL = seats available. Other ways: ${other.join(", ")}.`, stats: {checked: tr?.count || 0}};

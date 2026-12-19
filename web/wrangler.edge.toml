@@ -1,0 +1,12 @@
+# Bubble's deploy config. The server code is edge.mjs (.mjs files are never uploaded as public assets).
+name = "bubble"
+main = "edge.mjs"
+compatibility_date = "2026-11-01"
+[assets]
+directory = "."
+binding = "ASSETS"
+run_worker_first = ["/m/*", "/mm/*", "/", "/index.html"]
+
+[[kv_namespaces]]
+binding = "OPENS"
+id = "b37ec2e5d08745959d6a460af6bf96d0"
