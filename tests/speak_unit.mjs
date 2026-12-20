@@ -1,0 +1,26 @@
+import * as S from "./speak.js";
+let ok = 0, n = 0; const eq = (a, b, m) => { n++; const g = JSON.stringify(a) === JSON.stringify(b); if (g) ok++; else console.log("FAIL", m, "got", JSON.stringify(a), "want", JSON.stringify(b)); };
+const items = [{text: "Shreyash Travels (Pune), NON-AC Sleeper · 9:30 PM", price: "₹2,980"}, {text: "VRL Travels, Eicher AC Sleeper · 10:00 PM", price: "₹850"}, {text: "Shreyash Travels (Pune), AC Sleeper · 10:00 PM", price: "₹3,485"}, {text: "Atmaram Gobus, VE AC Sleeper · 10:30 PM", price: "₹1,150"}];
+eq(S.pickIndex(items, "2"), 1, "digit"); eq(S.pickIndex(items, "the second one"), 1, "second"); eq(S.pickIndex(items, "dusra wala"), 1, "dusra");
+eq(S.pickIndex(items, "VRL wala"), 1, "name"); eq(S.pickIndex(items, "take the atmaram one"), 3, "name2"); eq(S.pickIndex(items, "cheapest"), 1, "cheapest");
+eq(S.pickIndex(items, "last"), 3, "last"); eq(S.pickIndex(items, "shreyash"), -1, "ambiguous name"); eq(S.pickIndex(items, "option 3"), 2, "option 3");
+eq(S.pickIndex(items, "what is the refund policy"), -1, "not a pick"); eq(S.pickIndex(items, "do you have wifi"), -1, "do is not two");
+const board = {k: "boardingPoint", ty: "string", en: ["Nigadi , Opp Inspiria Mall", "Swargate-mitramandal Chowk (pickup Van Nonac)", "Near Wakad Hinjewadi Bridge"], lab: ["7:00 PM · Nigadi , Opp Inspiria Mall", "9:15 PM · Swargate-mitramandal Chowk (pickup Van Nonac)", "9:15 PM · Near Wakad Hinjewadi Bridge"]};
+const drop = {k: "droppingPoint", ty: "string", en: ["Kanakavli Maharashtra", "Kudal, Opp Satyam Hotel (maharastra)", "Panjim", "Margao"], lab: ["5:45 AM · Kanakavli Maharashtra", "6:00 AM · Kudal, Opp Satyam Hotel (maharastra)", "8:00 AM · Panjim", "8:30 AM · Margao"]};
+const seats = {k: "seats", ty: "array"};
+eq(S.fillFromWords([seats, board, drop], "seat L5, board at swargate, drop at panjim"), {seats: ["L5"], boardingPoint: board.en[1], droppingPoint: "Panjim"}, "trip words");
+eq(S.fillFromWords([seats, board, drop], "swargate se chadhunga aur margao utrunga"), {boardingPoint: board.en[1], droppingPoint: "Margao"}, "hinglish");
+eq(S.fillFromWords([board], "wakad"), {boardingPoint: board.en[2]}, "single list");
+eq(S.fillFromWords([{k: "mobile", ty: "string"}, {k: "email", ty: "string"}], "my number is 98200 12345 and mail asha@gmail.com"), {mobile: "9820012345", email: "asha@gmail.com"}, "contacts");
+const pax = {k: "passengers", ty: "array", sub: [{k: "name", ty: "string"}, {k: "age", ty: ["number", "string"]}, {k: "gender", ty: "string", en: ["male", "female"]}]};
+eq(S.checkLLM([pax, {k: "mobile", ty: "string"}], {passengers: [{name: "Asha Shah", age: 34, gender: "Female"}, {name: "Ravi", age: 41, gender: "male"}], mobile: "9820012345"}, "Asha Shah 34 female and Ravi 41 male, mobile 98200 12345"),
+  {passengers: [{name: "Asha Shah", age: 34, gender: "female"}, {name: "Ravi", age: 41, gender: "male"}], mobile: "9820012345"}, "llm ok");
+eq(S.checkLLM([pax], {passengers: [{name: "Priya", age: 30, gender: "female"}]}, "book for asha 34"), {}, "invented name, age and gender all dropped");
+eq(S.checkLLM([{k: "email", ty: "string"}], {email: "not an email"}, "x"), {}, "bad email");
+eq(S.fillFromWords([seats, board, drop], "flights mumbai to goa tomorrow"), {}, "new request is not a form answer");
+eq(S.pickIndex(items, "bus from pune to mumbai tomorrow"), -1, "new request is not a pick");
+eq(S.fillFromWords([pax, {k: "mobile", ty: "string"}], "Asha Shah 34 female and Ravi 41 male, mobile 98200 12345").passengers, [{name: "Asha Shah", age: 34, gender: "female"}, {name: "Ravi", age: 41, gender: "male"}], "people by pattern");
+eq(S.fillFromWords([pax], "me 41 m").passengers, undefined, "code never guesses a name like me");
+eq(S.checkLLM([pax], {passengers: [{name: "Imran", age: 31, gender: "male"}]}, "just me, Imran, 31").passengers, [{name: "Imran", age: 31}], "gender not guessed");
+eq(S.checkLLM([pax], {passengers: [{name: "grandpa Ramesh", age: 71, gender: "male"}]}, "grandpa Ramesh aged 71").passengers, [{name: "Ramesh", age: 71, gender: "male"}], "relation word removed");
+console.log(`speak ${ok} / ${n}`);

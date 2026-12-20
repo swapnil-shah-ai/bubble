@@ -14,6 +14,7 @@ import * as RT from "./router.js";
 import * as L from "./llm.js";
 import * as H from "./harness.js";
 import * as CX from "./ctx.js";
+import * as SP from "./speak.js";
 
 const CFG = Object.assign({relay: ""}, window.BUBBLE_CONFIG || {});
 const WASM = {default: "./vendor/wllama/wasm/wllama.wasm"};
@@ -156,6 +157,31 @@ function offerDownload() {
   button(d, "Download 0.3 GB", async () => { d.remove(); try { await loadEars(); } catch {} });
 }
 
+// The agent's own lists ("where will you board?") become choices for the matching field: show the time, send the stop's name.
+function readyLists(fs, ready = []) {
+  for (const f of fs) if (!f.en && f.ty === "string") { const kw = f.k.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().replace(/point|_/g, " ").trim().split(/\s+/)[0];
+    const b = kw.length > 3 && ready.find(r => r.list.length && new RegExp(kw.slice(0, 4), "i").test(r.when + " " + r.title));
+    if (b) { f.lab = b.list; f.en = b.list.map(x => x.replace(/^\s*\d{1,2}[:.]\d{2}\s*(?:am|pm)?\s*[·|-]\s*/i, "").trim()); } }
+  return fs;
+}
+// Answer the agent's step in words: pick a shown option, or fill the open form. Code first; the on-device intelligence for free-form details.
+let active = {form: null, items: null, next: null};
+async function speakToStep(q) {
+  if (SP.looksNew(q)) return false;
+  if (active.form && active.form.box.isConnected) {
+    const leaf = [], flat = f => f.sub ? leaf.push(f) : leaf.push(f); active.form.fs.forEach(flat);
+    let v = SP.fillFromWords(leaf, q);
+    if (L.ready() && leaf.some(f => f.sub || PERSONAL.test(f.k))) {
+      try { const pr = SP.llmPrompt(leaf, q); const got = SP.checkLLM(leaf, H.parse(await L.propose(pr.system, pr.user, pr.prefix, 20000)), q);
+        for (const [k, x] of Object.entries(got)) if (Array.isArray(x) || v[k] == null) v[k] = x; } catch {}   // people from the intelligence; lists, codes and contacts from code
+    }
+    if (Object.keys(v).length) { active.form.redo(v); return true; }
+  }
+  for (const n of (active.next || []).filter(n => FD.kind(n.t) !== "money")) {   // no form open yet: the next step whose fields match what was said
+    const v = SP.fillFromWords(n.fs, q); if (Object.keys(v).length) { active.next = null; n.open(v); return true; } }
+  if (active.items?.length) { const i = SP.pickIndex(active.items, q); if (i >= 0) { const it = active.items[i]; say(`Picked: ${it.text.split(" · ")[0]}`, "dim"); active.items = null; it.go(); return true; } }
+  return false;
+}
 // The one note shown whenever a company needs the person to sign in (same words for every company).
 const connectNote = n => `Connect ${n} so its own agent can do this for you here.\nYou sign in on ${n}'s page, not in Bubble.\nIt stays between you and ${n}.\nBubble opens no session and stores nothing.\nSay "disconnect" any time.`;
 // ---- conversation: one request at a time; newest wins
@@ -175,6 +201,7 @@ async function handle(q, opt = {}) {
     try { location.href = await AG.startConnect(a, "/"); } catch (e) { say(`${a.name} said: ${e.message}`, "bot"); }
     return; }
   if (/^(disconnect|logout|log out)\b/i.test(q)) { AG.AGENTS.forEach(AG.disconnect); say("Disconnected every app. Bubble holds no app access on this device.", "bot"); return; }
+  if (await speakToStep(q)) return;
   const pick = pickFromLast(q);
   if (pick?.missing) { say(`Only ${lastItems.length} result${lastItems.length > 1 ? "s are" : " is"} on screen. Say 'book 1'${lastItems.length > 1 ? ` to 'book ${lastItems.length}'` : ""}, or ask afresh.`, "bot"); return; }
   if (pick && pick.it.act?.book) { bookTable(pick.it.act.book, prevQ || q); return; }
@@ -368,15 +395,14 @@ async function stepForm(ag, who, t, ctx, after, opt = {}) {
   const act = FD.kind(t) === "act", fs = B.fieldsOf(t.inputSchema).filter(f => !HIDE.test(f.k)).sort((a, b) => b.req - a.req).slice(0, 14);
   const pre = {...await B.fill(t, who.host, {...ctx, contact: contact.get()}, ears ? emb : null), ...(opt.pre || {})};
   box.append(el("div", "tname", `${who.name}: ${opt.title || t.title || t.name.replace(/_/g, " ")}${act ? " ✋" : ""}`));
-  const ready = ctx.ready || [];
-  for (const f of fs) if (!f.en && f.ty === "string") { const kw = f.k.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().replace(/point|_/g, " ").trim().split(/\s+/)[0];
-    const b = kw.length > 3 && ready.find(r => r.list.length && new RegExp(kw.slice(0, 4), "i").test(r.when + " " + r.title));
-    if (b) { f.lab = b.list; f.en = b.list.map(x => x.replace(/^\s*\d{1,2}[:.]\d{2}\s*(?:am|pm)?\s*[·|-]\s*/i, "").trim()); } }   // show the time, send the stop's name
+  if (opt.said && Object.keys(opt.said).length) box.append(el("div", "line using", "Filled from what you said. Check it, then " + (act ? "tap Review." : "tap Run.")));
+  readyLists(fs, ctx.ready);
   // What the person sees: what they must fill or choose, and anything personal. The rest (already known, or optional extras) stays under "More options".
   const main = fs.filter(f => (f.req && !(B.isId(f.k) && pre[f.k] != null)) || PERSONAL.test(f.k) || f.sub), extra = fs.filter(f => !main.includes(f));
   if (!act && main.every(f => !f.req || pre[f.k] != null) && !opt.form) { box.remove(); const w = el("div"); if (after?.after) after.after(w); else out.appendChild(w);   // a lookup with nothing to fill: just do it
     const args = Object.fromEntries(Object.entries(pre).filter(([, v]) => v != null && v !== "")); return finishLookup(ag, who, t, ctx, args, w); }
   const fields = el("div"); box.append(fields); drawFields(fields, main, pre);
+  active = {form: {box, fs, act, redo: values => { const {args} = collect(box, fs); box.remove(); return stepForm(ag, who, t, ctx, after, {...opt, pre: {...args, ...values}, form: true, said: values}); }}, items: null};
   if (extra.length) { const more = el("details", "more"); more.append(el("summary", "", "More options")); const mx = el("div"); more.append(mx); drawFields(mx, extra, pre); fields.append(more); }
   const personal = fs.some(f => PERSONAL.test(f.k) || f.sub?.some(s => PERSONAL.test(s.k)));
   let cb; if (personal) { const keep = el("label", "keep"); cb = el("input"); cb.type = "checkbox"; cb.checked = !!contact.get().name; keep.append(cb, document.createTextNode(" Remember my name, phone and email on this device only")); box.append(keep); }
@@ -388,6 +414,7 @@ async function stepForm(ag, who, t, ctx, after, opt = {}) {
     return ag.m.call(t.name, dry ? {...args, dry_run: true} : args);
   };
   const finish = async args => {
+    if (active.form?.box === box) active.form = null;   // this form is answered; words now go to whatever comes next
     const w = say(`${act ? "Sending to" : "Asking"} ${who.name}…`, "dim"), t0 = performance.now();
     try { const raw = await send(args); w.remove();
       if (/^ERROR:/.test(raw)) { say(`${who.name} said: ${raw.slice(7, 300)}`, "err"); return; }
@@ -432,13 +459,16 @@ function showStep(ag, who, raw, ctx, t, after) {
     if (nx.length && !it.act) button(c.querySelector(".side"), FD.kind(nx[0]) === "act" ? "Book" : "Pick", () => stepForm(ag, who, nx[0], {...ctx, party: partyCarry(ctx).adults, carry: {...B.carryFrom(json, it.raw), ...partyCarry(ctx, json)}}, c));
     return c; };
   if (useful) { const all = FD.shapeAll ? FD.shapeAll(raw) : res.items; setPool(all, render, `${who.name} results`, who.name);
+    active = {form: null, items: all.slice(0, SHOW).map(it => ({...it, go: () => { const nx = it.raw ? B.nextTools(tools, json, it.raw) : []; if (nx.length && !it.act) stepForm(ag, who, nx[0], {...ctx, carry: {...B.carryFrom(json, it.raw), ...partyCarry(ctx, json)}}, null); else if (it.act?.url) window.open(it.act.url, "_blank"); }}))};
     for (const it of all.slice(0, SHOW)) out.appendChild(render(it)); lastItems = all.slice(0, SHOW).filter(x => x.act || x.raw);
     if (all.length > SHOW) say(`Showing ${SHOW} of ${all.length}. Narrow it down: 'only morning', 'under 5000', 'cheapest'.`, "dim"); }
   const sum = useful ? "" : (nb && !nb.options.length ? nb.visible.replace(/\*\*/g, "").replace(/`/g, "").replace(/^\|[:\- |]+\|$/gm, "").replace(/^\|\s*|\s*\|$/gm, "").replace(/\s*\|\s*/g, "  ") : summary(json) || res.text); if (sum) say(sum, "bot");
   for (const r of (nb?.ready || []).filter(r => r.body)) { const d = el("details", "ready"); d.append(el("summary", "", r.title || "More"), el("div", "line bot", r.body.replace(/\*\*/g, ""))); out.appendChild(d); }
   const keep = Object.fromEntries(Object.entries(ctx.args || {}).filter(([k]) => !/^(dry_run|confirmed|channel)$/.test(k)));
   const nxt = useful && res.items.every(i => i.act) ? [] : B.nextTools(tools, json, null, true, nb?.next || "").filter(x => x.name !== t.name && !(nb?.options.length)).slice(0, 2);
-  if (nxt.length) { const d = say("Next:", "dim"); for (const n of nxt) button(d, `${FD.kind(n) === "act" ? "✋ " : ""}${n.title || n.name.replace(/_/g, " ")}`, () => stepForm(ag, who, n, {...ctx, party: partyCarry(ctx, json).adults, carry: {...B.carryFrom(json), ...keep, ...partyCarry(ctx, json)}}, d)); }   // what the person chose wins over the agent's internal codes
+  if (nxt.length) { const d = say("Next:", "dim");
+    active.next = nxt.map(n => ({t: n, fs: readyLists(B.fieldsOf(n.inputSchema).filter(f => !HIDE.test(f.k)), ctx.ready), open: pre => stepForm(ag, who, n, {...ctx, party: partyCarry(ctx, json).adults, carry: {...B.carryFrom(json), ...keep, ...partyCarry(ctx, json)}}, d, {pre, said: pre})}));
+    for (const n of nxt) button(d, `${FD.kind(n) === "act" ? "✋ " : ""}${n.title || n.name.replace(/_/g, " ")}`, () => stepForm(ag, who, n, {...ctx, party: partyCarry(ctx, json).adults, carry: {...B.carryFrom(json), ...keep, ...partyCarry(ctx, json)}}, d)); }   // what the person chose wins over the agent's internal codes
   resultButtons(raw, who.name); scroll();
 }
 // A short readable summary of an answer that is not a list: its plain facts, prices and notes.
