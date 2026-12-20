@@ -13,6 +13,7 @@ const METHODS = new Set(["initialize", "notifications/initialized", "tools/list"
 const CORS = {"Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
   "Access-Control-Allow-Headers": "content-type, accept, mcp-session-id, mcp-protocol-version, authorization",
   "Access-Control-Expose-Headers": "mcp-session-id"};
+const UA = "Bubble/2.0 (personal AI agent; +https://bubble.connectswapnil.workers.dev)";   // who is calling, for the agent's own logs and link tagging
 const bad = (code, msg) => new Response(JSON.stringify({error: msg}), {status: code, headers: {...CORS, "content-type": "application/json"}});
 export default {
   async fetch(req) {
@@ -22,7 +23,7 @@ export default {
     if (req.method === "GET") {                                   // login discovery documents of connectable agents only
       let t; try { t = new URL(u); } catch { return bad(400, "bad target"); }
       if (t.protocol !== "https:" || !AGENT_HOSTS.has(t.hostname) || !t.pathname.startsWith("/.well-known/")) return bad(403, "not allowed");
-      const r = await fetch(t.toString(), {headers: {accept: "application/json"}});
+      const r = await fetch(t.toString(), {headers: {accept: "application/json", "user-agent": UA}});
       return new Response(r.body, {status: r.status, headers: {...CORS, "content-type": r.headers.get("content-type") || "application/json"}});
     }
     if (req.method !== "POST") return bad(405, "POST only");
@@ -32,12 +33,12 @@ export default {
     const body = await req.text();
     if (body.length > 65536) return bad(413, "too large");
     if (agent && TOKEN_PATHS.test(target.pathname)) {           // OAuth code->token, refresh and client registration for connected agents
-      const r = await fetch(target.toString(), {method: "POST", headers: {"content-type": req.headers.get("content-type") || "application/json", "accept": "application/json"}, body});
+      const r = await fetch(target.toString(), {method: "POST", headers: {"content-type": req.headers.get("content-type") || "application/json", "accept": "application/json", "user-agent": UA}, body});
       return new Response(r.body, {status: r.status, headers: {...CORS, "content-type": r.headers.get("content-type") || "application/json"}});
     }
     let rpc; try { rpc = JSON.parse(body); } catch { return bad(400, "not JSON"); }
     if (rpc.jsonrpc !== "2.0" || !METHODS.has(rpc.method)) return bad(400, "not an MCP request");
-    const h = {"content-type": "application/json", "accept": req.headers.get("accept") || "application/json, text/event-stream"};
+    const h = {"content-type": "application/json", "accept": req.headers.get("accept") || "application/json, text/event-stream", "user-agent": UA};
     for (const k of ["mcp-session-id", "mcp-protocol-version"]) { const v = req.headers.get(k); if (v) h[k] = v; }
     const auth = req.headers.get("authorization"); if (agent && auth && /^Bearer [\w.~+\/=-]+$/.test(auth)) h.authorization = auth;
     const r = await fetch(target.toString(), {method: "POST", headers: h, body, redirect: "follow"});
