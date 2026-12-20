@@ -8,9 +8,12 @@ export const AGENTS = [
   {id: "zomato", name: "Zomato", url: "https://mcp-server.zomato.com/mcp", does: ["food"], login: true, localOnly: true},          // Zomato only lets approved apps log in today
   {id: "swiggy", name: "Swiggy", url: "https://mcp.swiggy.com/food", does: ["food"], login: true, localOnly: true},          // live site waits for Swiggy's approval
   {id: "instamart", name: "Swiggy Instamart", url: "https://mcp.swiggy.com/im", does: ["grocery"], login: true, localOnly: true, authAs: "swiggy"},
+  {id: "abhibus", name: "AbhiBus", url: "https://www.abhibus.com/mcp", does: ["bus"], login: false, generic: true},   // open; finishes the booking (seats held, pay on AbhiBus)
+  {id: "shop", name: "Shop", url: "https://mcp.shop.com", does: ["shopping-stores"], login: false, generic: true},   // open; Shopify stores, exact item in the store's own checkout
+  {id: "kiwi", name: "Kiwi.com", url: "https://mcp.kiwi.com", does: ["flight-world"], login: false, generic: true},   // open; flights worldwide, exact-itinerary booking link
   {id: "paytm", name: "Paytm Travel", url: "https://travel.paytm.com/mcp/mcp", does: ["flight", "bus"], login: false, relay: true},
   {id: "yaanmitra", name: "Yaanmitra", url: "https://yaanmitra.in/mcp", does: ["train"], login: false, relay: true},
-  {id: "indiarestros", name: "IndiaRestros", url: "https://indiarestros.com/mcp", does: ["dishes"], login: false, relay: true},
+  {id: "indiarestros", name: "IndiaRestros", url: "https://indiarestros.com/mcp", does: ["dishes"], login: false, relay: false},
   {id: "cheapest", name: "CheapestInIndia", url: "https://mcp.cheapestinindia.com/mcp", does: ["shopping"], login: false, relay: true},
   {id: "cleartrip", name: "Cleartrip", url: "https://mcp.cleartrip.com/mcp", does: ["flight", "hotel"], login: true, localOnly: true},
   {id: "squareyards", name: "Square Yards", url: "https://mcp.squareyards.com/mcp", does: ["rent"], login: false, relay: true},
@@ -20,9 +23,9 @@ export const AGENTS = [
   {id: "avnester", name: "AVnester", url: "https://mcp.avnester.com/public-mcp", does: ["property", "duty"], login: false, relay: true},
   {id: "reunion", name: "Reunion India Real Estate", url: "https://mcp.reunionhq.in/mcp", does: ["rera-rules"], login: false, relay: true},
   {id: "mospi", name: "MoSPI eSankhyiki (Govt of India)", url: "https://mcp.mospi.gov.in/", does: ["stats"], login: false, relay: true},
-  {id: "indiainsurances", name: "IndiaInsurances", url: "https://indiainsurances.com/mcp", does: ["insurance"], login: false, relay: true},
-  {id: "youth4work", name: "Youth4work", url: "https://mcp.youth4work.com/public/mcp", does: ["jobs"], login: false, relay: true},
-  {id: "restrocart", name: "RestroCart", url: "https://restrocart.com/mcp", does: ["restaurant-supplies"], login: false, relay: true},
+  {id: "indiainsurances", name: "IndiaInsurances", url: "https://indiainsurances.com/mcp", does: ["insurance"], login: false, relay: false},
+  {id: "youth4work", name: "Youth4work", url: "https://mcp.youth4work.com/public/mcp", does: ["jobs"], login: false, relay: false},
+  {id: "restrocart", name: "RestroCart", url: "https://restrocart.com/mcp", does: ["restaurant-supplies"], login: false, relay: false},
   {id: "marketping", name: "MarketPing", url: "https://mcp.marketping.in/mcp", does: ["stocks"], login: false, relay: true},
   {id: "zplys", name: "Zplys", url: "https://mcp.zplys.ai/mcp", does: ["sports"], login: false, relay: true},
   {id: "dineout", name: "Swiggy Dineout", url: "https://mcp.swiggy.com/dineout", does: ["table"], login: true, localOnly: true, authAs: "swiggy"},

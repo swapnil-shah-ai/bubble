@@ -1,3 +1,5 @@
+import * as BR from "./bridge.js";
+import * as FD from "./finder.js";
 // Request -> outcome with vertical agents. Code picks the tool and fills it (works on every device, no big model needed);
 // the agent returns live data; Bubble shows line items the user can act on with one tap.
 import { Agent, forNeed, connected } from "./agents.js";
@@ -40,7 +42,20 @@ async function travel(need, f, q, log, opts = {}) {
   const to = f.to || f.place, from = (f.from && f.from !== to) ? f.from : (opts.home || "");
   if (!to) return null;
   if (!from) return {by: "Bubble", text: `Starting from which city? Reply like "from Mumbai". Or tell me once - "my city is Mumbai" - and I'll remember it on this phone.`, items: [], ask: true};
-  const a = forNeed(need)[0]; if (!a) return null;
+  const list = forNeed(need); if (!list.length) return null;
+  // Agents marked generic are driven only through their own tool descriptions (no per-company code): Bubble fills the search
+  // from what it understood and hands the answer to the step screen, where each next step is the agent's own tool.
+  for (const g of list.filter(x => x.generic)) {
+    try { const ag = agent(g); log(`asking ${g.name}…`); await ag.open();
+      const t = FD.rankTools(ag.list, q).find(x => FD.kind(x) === "read" && /search|find|list/i.test(x.name)); if (!t) continue;
+      const args = await BR.fill(t, new URL(g.url).host, {q, form: {from: city(from), to: city(to)}});
+      const raw = await ag.m.call(t.name, args); if (/^ERROR:/.test(raw)) { log(`${g.name}: ${raw.slice(7, 120)}`); continue; }
+      if (!FD.shapeAll(raw).length) { log(`${g.name}: nothing listed`); continue; }
+      return {by: g.name, generic: {ag, who: {name: g.name, host: new URL(g.url).host}, tool: t, raw, args}, items: [{text: g.name}], stats: {checked: FD.shapeAll(raw).length},
+        title: `Buses ${city(from)} → ${city(to)}, ${nice(tripDate(q))} (live from ${g.name})${f.from ? "" : opts.homeNote || ""}`};
+    } catch (e) { log(`${g.name}: ${e.message}`); }
+  }
+  const a = list.find(x => !x.generic); if (!a) return null;
   const date = tripDate(q), ag = agent(a); log(`asking ${a.name}…`); await ag.open();
   if (need === "flight") {
     const o = IATA[key(cityOf(from))], d = IATA[key(cityOf(to))];
@@ -66,6 +81,36 @@ async function travel(need, f, q, log, opts = {}) {
     const cheap = all.reduce((b, x) => !b || x.price < b.price ? x : b, null);
     return {stats: {checked: r.totalBeforeFilter || all.length}, by: a.name, title: `Buses ${city(from)} → ${city(to)}, ${nice(date)}${night ? " (night)" : ""}${f.from ? "" : opts.homeNote || ""} - ${all.length ? (r.totalBeforeFilter || all.length) + " found" : "none found"} (live from ${a.name})`, items,
       note: cheap ? `Cheapest: ${cheap.operator} at ${rupee(cheap.price)}. Tap to pick your seat and pay on ${a.name}.` : ""};
+  }
+  return null;
+}
+
+// Commerce-protocol searches (UCP: catalog.context / catalog.filters) take "ships to" and a price ceiling in minor units.
+// Protocol knowledge, not company knowledge: only stores that deliver to India, within the budget the person said.
+function ucpFilters(t, args, q) {
+  const c = t.inputSchema?.properties?.catalog; if (!c || !args.catalog) return;
+  const props = Object.assign({}, ...(c.allOf || [c]).map(z => z.properties || {})), fp = props.filters ? Object.assign({}, ...((props.filters.allOf || [props.filters]).map(z => z.properties || {}))) : {};
+  const f = args.catalog.filters = args.catalog.filters || {}, ctry = args.catalog.context?.address_country || "IN";
+  if (fp.ships_to) f.ships_to = typeOf(fp.ships_to) === "object" ? {country: ctry} : typeOf(fp.ships_to) === "array" ? [ctry] : ctry;
+  const m = String(q).match(/(?:₹|rs\.?|under|below|upto|up to|within|budget|max|less than)\s*(\d+(?:\.\d+)?)\s*(k|lakh)?\b/i) || String(q).match(/\b(\d+(?:\.\d+)?)\s*(k|lakh)\b/i);
+  if (m && fp.price) f.price = {max: Math.round(+m[1] * ({k: 1e3, lakh: 1e5}[String(m[2] || "").toLowerCase()] || 1) * 100)};
+  if (!Object.keys(f).length) delete args.catalog.filters;
+}
+const typeOf = p => p?.type || (p?.anyOf || p?.allOf || []).map(z => z.type).find(Boolean) || "string";
+
+// A generic agent's search for any need, driven only by its own tool description. Used for agents that add something the
+// hand-built flow can't (the store's own checkout, flights abroad).
+export async function generic(need, q, form = {}, log = () => {}) {
+  for (const g of forNeed(need).filter(x => x.generic)) {
+    try { const ag = agent(g); log(`asking ${g.name}…`); await ag.open();
+      const t = FD.rankTools(ag.list, q).find(x => FD.kind(x) === "read" && /search|find|list/i.test(x.name)); if (!t) continue;
+      const args = await BR.fill(t, new URL(g.url).host, {q, form});
+      ucpFilters(t, args, q);
+      let raw = await ag.m.call(t.name, args);
+      if (!FD.shapeAll(raw).length && /"error"\s*:|went wrong|try again|^ERROR:/i.test(raw)) { await new Promise(r => setTimeout(r, 1500)); raw = await ag.m.call(t.name, args); }   // one retry for a passing failure
+      if (/^ERROR:/.test(raw) || !FD.shapeAll(raw).length) { log(`${g.name}: nothing`); continue; }
+      return {ag, who: {name: g.name, host: new URL(g.url).host}, tool: t, raw, args};
+    } catch (e) { log(`${g.name}: ${e.message}`); }
   }
   return null;
 }
@@ -160,7 +205,8 @@ async function trains(f, q, log, o) {
   const tr = (r.modes || []).find(m => m.mode === "train"), other = (r.modes || []).filter(m => m.mode !== "train" && m.priceFrom).map(m => `${m.mode} from ${rupee(m.priceFrom)}`);
   const items = (tr?.options || []).filter(x => !left(x)).slice(0, 40).map(x => ({text: `${x.title} · ${hm(x.depart)}→${hm(x.arrive)} · ${dur(x.durationMin)}${x.priceNote ? " · " + x.priceNote : ""}`, price: rupee(x.price),
     classes: (x.classes || []).filter(c => c && c.name && c.price).map(c => ({name: String(c.name), price: +c.price})),   // every class this train runs, with its fare
-    act: {label: "Book", url: x.bookingLinks?.[0]?.url || x.source?.url}}));
+    act: (() => { const L = x.bookingLinks || [], best = L.find(b => /rbooking-d|\/train\/.+\d{6,8}/i.test(b.url)) || L.find(b => !/irctc\.co\.in\/nget\/train-search|makemytrip\.com\/railways\/?$/i.test(b.url)) || L[0];   // the agent's most exact link (this train's own station and date), never a generic home page
+      const u = best?.url || x.source?.url; return u ? {label: `Book (pick ${x.title})`, url: u} : null; })()}));
   return {by: "Yaanmitra", title: `Trains ${cityOf(from)} → ${cityOf(to)}, ${nice(date)}${tr ? ` - ${tr.count} found` : " - none found"} (seat status live${r.data === "snapshot" ? ", checked recently" : ""})${f.from ? "" : o.homeNote || ""}`, items,
     note: `${rolled ? "Today's trains have left, so these are tomorrow's. " : ""}WL = waitlist, AVL = seats available. Other ways: ${other.join(", ")}.`, stats: {checked: tr?.count || 0}};
 }

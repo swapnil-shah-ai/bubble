@@ -100,7 +100,7 @@ export const NEEDS = {
     say: "flights", apps: [{name: "Google Flights", url: p => `https://www.google.com/travel/flights?q=${S("Flights " + (p.fromName ? "from " + p.fromName + " " : "") + (p.toName ? "to " + p.toName : p.q))}`}, G("MakeMyTrip flights")]},
   hotel: {words: "hotel hotels stay room rooms resort homestay hostel oyo",
     say: "a stay", apps: [G("MakeMyTrip hotels"), G("Booking.com"), {name: "Google Maps", url: p => `https://www.google.com/maps/search/${S("hotels " + (p.near || p.q))}`}]},
-  shopping: {words: "buy price shoes shirt tshirt jeans kurta saree phone iphone samsung laptop earphones headphones watch tv fridge shopping power bank charger sale deal",
+  shopping: {words: "buy price shoes shirt tshirt jeans kurta saree phone iphone samsung laptop earphones headphones watch tv fridge shopping power bank charger sale deal sneakers sneaker footwear sandals slippers chappal heels boots trainers dress top lehenga handbag bag backpack wallet sunglasses perfume jacket hoodie trousers",
     say: "shopping", apps: [
       {name: "Amazon", url: p => `https://www.amazon.in/s?k=${S(p.q)}`},
       {name: "Flipkart", url: p => `https://www.flipkart.com/search?q=${S(p.q)}`}, G("Myntra")]},
@@ -139,8 +139,9 @@ function lev(a, b) { if (Math.abs(a.length - b.length) > 2) return 9; const d = 
   for (let j = 1; j <= b.length; j++) d[0][j] = j;
   for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i-1][j] + 1, d[i][j-1] + 1, d[i-1][j-1] + (a[i-1] === b[j-1] ? 0 : 1));
   return d[a.length][b.length]; }
+const KEEP = new Set("andar ander andr under upar neeche niche bahar wala wali wale liye chahiye chaiye karna karo milega milegi kitna kitne sasta saste".split(" "));   // Hinglish connecting words: never "fix" them into items (andar is not anda)
 export function fixWord(w) {
-  if (WORD2NEED[w] || w.length < 4) return w;
+  if (WORD2NEED[w] || w.length < 4 || KEEP.has(w)) return w;
   let best = null, bd = 9;
   for (const c of NEED_WORDS) { if (c.length < 4) continue; const d = lev(w, c); if (d < bd) { bd = d; best = c; } }
   return best && best[0] === w[0] && w.length >= 5 && bd <= (w.length >= 8 ? 2 : 1) ? best : w;
@@ -186,7 +187,7 @@ export function findNeed(q) {
   toks.forEach((t, i) => {
     if (/^(near|paas|opposite|behind|beside|nearby)$/.test(t)) { inNear = true; return; }
     if (inNear) { if (WORD2NEED[t] && !generic.has(t) && WORD2NEED[t] === need) inNear = false; else { if (!STOP.has(t)) landmark.push(t); return; } }
-    if (STOP.has(t) || places.has(t) || generic.has(t) || META.has(t) || APPN.has(t)) return;
+    if (STOP.has(t) || KEEP.has(t) || places.has(t) || generic.has(t) || META.has(t) || APPN.has(t)) return;
     if (/^\d+$/.test(t)) { if (out.length && i > 0 && !STOP.has(toks[i - 1]) && !places.has(toks[i - 1])) out.push(t); return; }   // "iphone 16", "dolo 650"
     if (t === "birthday" && need !== "cake") return;
     out.push(HI[t] || t);
@@ -226,7 +227,7 @@ const VERB = {food: "order", cake: "order", grocery: "order", medicine: "order",
 // Words that describe the thing (for needs found by the model, not by a known word): "geyser kharab" -> "geyser repair"
 export function contentWords(q, placeText = "") {
   const HI = {kharab: "repair", kharaab: "repair", toota: "repair", tuta: "repair", goli: "tablets", band: "not working"};
-  const STOPW = new Set("i me my mujhe mere hai he ho gaya gayi gaye kya karo kar do de please pls yaar bhai koi kuch ka ki ke ko mein me se pe the a an to for in at near need want chahiye bhejo aaj kal abhi today now hai".split(" "));
+  const STOPW = new Set("i me my mujhe mere hai he ho gaya gayi gaye kya karo kar do de please pls yaar bhai koi kuch ka ki ke ko mein me se pe the a an to for in at near need want chahiye bhejo aaj kal abhi today now hai andar ander andr upar neeche niche bahar liye".split(" "));
   const pw = new Set((placeText || "").toLowerCase().split(/\s+/));
   const out = (q.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []).filter(w => !STOPW.has(w) && !pw.has(w) && !LOCALITIES[w] && !Object.values(CITY_ALIASES).flat().includes(w)).map(w => HI[w] || w);
   return out.slice(0, 3).join(" ");

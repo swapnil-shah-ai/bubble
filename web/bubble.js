@@ -94,6 +94,10 @@ export class MCP {
   async post(body) {
     const h = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"};
     if (this.sid) h["Mcp-Session-Id"] = this.sid;
+    if (this.pv) {                                    // newer MCP (2026+): stateless, method and tool named in headers, version in _meta
+      h["MCP-Protocol-Version"] = this.pv; h["Mcp-Method"] = body.method; if (body.method === "tools/call") h["Mcp-Name"] = body.params?.name;
+      if (body.id != null) body = {...body, params: {...(body.params || {}), _meta: {"io.modelcontextprotocol/protocolVersion": this.pv, "io.modelcontextprotocol/clientCapabilities": {}}}};
+    }
     if (this.auth) h["Authorization"] = "Bearer " + this.auth;
     const url = this.viaRelay ? `${this.relay}?u=${encodeURIComponent(this.s.u)}` : this.s.u;
     let r;
@@ -105,21 +109,24 @@ export class MCP {
     const sid = r.headers.get("mcp-session-id"); if (sid) this.sid = sid;
     return r;
   }
-  static parse(t) { if (t.includes("data:")) t = t.split("\n").filter(l => l.startsWith("data:")).map(l => l.slice(5)).pop(); return JSON.parse(t); }
+  static parse(t) { if (/^data:/m.test(t) && !/^\s*\{/.test(t)) t = t.split("\n").filter(l => l.startsWith("data:")).map(l => l.slice(5)).pop(); return JSON.parse(t); }
   async init() {
-    const r = await this.post({jsonrpc: "2.0", id: 1, method: "initialize", params: {protocolVersion: "2025-06-18", capabilities: {}, clientInfo: {name: "bubble", version: "0.1"}}});
+    if (this.pv) return;
+    const r = await this.post({jsonrpc: "2.0", id: 1, method: "initialize", params: {protocolVersion: "2025-06-18", capabilities: {}, clientInfo: {name: "bubble", version: "2.0"}}});
     if (r.status !== 200) throw new Error(`refused (${r.status})`);
-    await r.text(); await this.post({jsonrpc: "2.0", method: "notifications/initialized"});
+    const t = await r.text(); let j = {}; try { j = MCP.parse(t); } catch {}
+    const sup = j.error?.data?.supported; if (Array.isArray(sup) && sup.some(v => v >= "2026")) { this.pv = sup.filter(v => v >= "2026").sort().pop(); return; }   // agent speaks the newer protocol
+    await this.post({jsonrpc: "2.0", method: "notifications/initialized"});
   }
   async tools(retry = 1) { let j; try { j = MCP.parse(await (await this.post({jsonrpc: "2.0", id: 2, method: "tools/list", params: {}})).text()); } catch (e) { j = {error: e.message}; }
     if (!j.result?.tools) { if (retry) { this.sid = null; await this.init(); return this.tools(0); } throw new Error("tool list unavailable"); }
-    return j.result.tools.map(t => ({name: t.name, description: (t.description || "").slice(0, 300), inputSchema: t.inputSchema || {}})); }
+    return j.result.tools.map(t => ({name: t.name, title: t.title, description: (t.description || "").slice(0, 300), inputSchema: t.inputSchema || {}, annotations: t.annotations || {}})); }
   async call(name, args) {
     const j = MCP.parse(await (await this.post({jsonrpc: "2.0", id: 3, method: "tools/call", params: {name, arguments: args}})).text());
     if (j.error) return "ERROR: " + JSON.stringify(j.error).slice(0, 400);
     if (j.result?.isError) return "ERROR: " + (j.result.content || []).map(p => p.text || "").join(" ").slice(0, 400);
     if (j.result?.structuredContent && this.auth !== undefined) return JSON.stringify(j.result.structuredContent);
-    return (j.result?.content || []).map(p => p.text || "").join("\n").slice(0, this.auth !== undefined ? 200000 : 20000);
+    return (j.result?.content || []).map(p => p.text || "").join("\n").slice(0, 400000);   // never cut an answer mid-way (a cut JSON answer shows nothing)
   }
 }
 

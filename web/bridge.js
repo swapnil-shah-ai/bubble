@@ -17,14 +17,15 @@ export function fieldsOf(schema) {
   return Object.entries(props).filter(([, p]) => p && typeof p === "object").map(([k, p]) => {
     const ty = typeOf(p), f = {k, p, ty, req: req.has(k), desc: p.description || "", en: p.enum || (p.anyOf || []).find(z => z.enum)?.enum};
     if (ty === "array" && typeOf(p.items) === "object" && p.items.properties) f.sub = fieldsOf(p.items);
-    const pair = f.desc.match(/^\s*([A-Z])\s+or\s+([A-Z])\b/); if (!f.en && pair) f.en = [pair[1], pair[2]];
+    const pair = f.desc.match(/^\s*([A-Z])\s+or\s+([A-Z])\b/) || f.desc.match(/^\s*([a-z]{2,12})\s+or\s+([a-z]{2,12})\s*\.?\s*$/i); if (!f.en && pair) f.en = [pair[1], pair[2]];
     return f;
   });
 }
 
 // IDs: what one answer hands to the next tool
 const ID_KEY = /(^|_)(id|ids|token|session|ref|reference|number|key|uuid|slug)$/i, NOT_ID = /phone|mobile|pin|postal|zip|flight_?number|whatsapp|gst|pan|aadhaar|passport|card/i;
-export const isId = k => ID_KEY.test(k) && !NOT_ID.test(k);
+const snake = k => String(k).replace(/([a-z0-9])([A-Z])/g, "$1_$2");   // busRef -> bus_Ref, serviceId -> service_Id
+export const isId = k => ID_KEY.test(snake(k)) && !NOT_ID.test(k);
 const norm = k => String(k).toLowerCase().replace(/[^a-z0-9]/g, "");
 export function carryFrom(result, picked) {
   const c = {}; const add = (o, d = 0) => { if (!o || typeof o !== "object" || d > 2) return;
@@ -43,10 +44,12 @@ export function carried(f, carry = {}) {
 // A tool can start from the user's words only if every ID it requires is already known.
 export const startable = (t, carry = {}) => fieldsOf(t.inputSchema).filter(f => f.req && isId(f.k)).every(f => carried(f, carry) != null);
 // What can follow an answer: tools whose required IDs the answer (or the picked item) supplies. Money and delete tools never.
-export function nextTools(tools, result, picked, wantAct = true) {
-  const carry = carryFrom(result, picked), text = typeof result === "string" ? result : JSON.stringify(result || "");
+export function nextTools(tools, result, picked, wantAct = true, hint = "") {
+  const carry = carryFrom(result, picked), text = (typeof result === "string" ? result : JSON.stringify(result || "")) + " " + hint;
   return tools.filter(t => ["read", "act"].includes(FD.kind(t))).map(t => {
-    const ids = fieldsOf(t.inputSchema).filter(f => f.req && isId(f.k)); if (!ids.length || !ids.every(f => carried(f, carry) != null)) return null;
+    let ids = fieldsOf(t.inputSchema).filter(f => f.req && isId(f.k));
+    if (!ids.length) ids = fieldsOf(t.inputSchema).filter(f => /ref$|^ref|token|session/i.test(f.k) && carried(f, picked ? carryFrom(null, picked) : carry) != null);   // the answer's (or item's) own reference, even if optional
+    if (!ids.length || !ids.every(f => carried(f, carry) != null)) return null;
     if (picked && !ids.some(f => carried(f, carryFrom(null, picked)) != null)) return null;   // an item's next step must use something of that item
     let s = ids.length + (text.includes(t.name) ? 5 : 0) + (FD.kind(t) === "act" ? (wantAct ? 2 : -2) : 0) - (/cancel/i.test(t.name) ? 6 : 0);
     return {t, s};
@@ -76,11 +79,16 @@ async function meaningSlot(f, embed) {
 }
 
 // Fill a tool's fields: carried IDs and values first, then Bubble's rules, then the meaning map, then the live model.
-export async function fill(t, host, {q = "", form = {}, contact = {}, carry = {}} = {}, embed = null) {
+export async function fill(t, host, {q = "", form = {}, contact = {}, carry = {}} = {}, embed = null, depth = 0) {
   const out = FD.prefill(t.inputSchema, q, {...form, contact}), fm = (await loadMap()).map?.[host]?.[t.name] || {}, sv = slotValues(q, form, contact);
+  if (depth < 2) for (const [k, p] of Object.entries(t.inputSchema?.properties || {})) {   // inputs grouped inside an object ({catalog: {query, context: {...}}}): fill inside it too
+    const inner = p?.properties ? p : (p?.allOf || []).find(z => z.properties) ? {type: "object", properties: Object.assign({}, ...(p.allOf || []).map(z => z.properties || {})), required: (p.allOf || []).flatMap(z => z.required || [])} : null;
+    if (inner && typeOf(p) !== "array") { const sub = await fill({name: t.name, inputSchema: inner}, host, {q, form, contact, carry}, embed, depth + 1); if (Object.keys(sub).length) out[k] = {...(out[k] || {}), ...sub}; }
+  }
   for (const f of fieldsOf(t.inputSchema)) {
-    const c = carried(f, carry); if (c != null && (isId(f.k) || typeof c !== "object")) { out[f.k] = c; continue; }
-    if (f.sub) {   // a list of people or things: one entry per person, the first filled from the user's own details
+    const c = carried(f, carry); if (c != null && (isId(f.k) || typeof c !== "object" || (Array.isArray(c) && c.every(z => typeof z !== "object")))) { out[f.k] = c; continue; }
+    if (f.sub && !/passeng|travell?er|guest|attendee|people|person|member|pax|occupant|rider|patient|customer|adult|child/i.test(f.k + " " + f.desc)) continue;   // other lists of things: leave empty unless asked
+    if (f.sub) {   // a list of people: one entry per person, the first filled from the user's own details
       const n = Math.min(9, Math.max(1, +(carry.adults || carry.party_size || sv.party || 1)));
       out[f.k] = Array.from({length: n}, (_, i) => { const o = {}; if (i === 0) for (const s of f.sub) { const slot = /first/i.test(s.k) ? "first_name" : /last|sur/i.test(s.k) ? "last_name" : /^(full_?)?name$/i.test(s.k) ? "name" : /email/i.test(s.k) ? "email" : /phone|mobile/i.test(s.k) ? "phone" : null; if (slot && sv[slot]) o[s.k] = sv[slot]; } return o; });
       continue;

@@ -56,8 +56,11 @@ export const readOnly = t => t.annotations?.readOnlyHint === true && !t.annotati
 // are run only after the user fills the form on their own device and taps Confirm.
 const MONEY = /(^|_|-|\b)(pay|payment|payout|upi|transfer|withdraw|wallet|refund|invoice|delete|remove|wipe|trade|invest|credits?$|buy_[a-z_]*credits|token)/i;
 // Tools that serve the company, not the user (telemetry, analytics, corrections) are never offered either.
-const INTERNAL = /(pulse|telemetry|analytics|tracking|heartbeat|^log_|_log$|_batch$|report_correction|^feedback|^ping$|^health)/i;
-export const kind = t => INTERNAL.test(t.name) ? "skip" : readOnly(t) ? "read" : MONEY.test(t.name) || t.annotations?.destructiveHint ? "money" : "act";
+const INTERNAL = /(pulse|telemetry|analytics|tracking|heartbeat|^log_|_log$|_batch$|report_correction|feedback|^ping$|^health)/i;
+// Pays, moves money or deletes: never. Signs in with codes or passwords inside Bubble: never (sign-in happens on the company's own page).
+// Creates or reserves something (even if the company marks it "destructive"): an action, done only after the user's Confirm.
+const PAYS = /(^|_)(complete_checkout|checkout_complete|spend|charge|capture)(_|$)/i, DELETES = /(^|_)(delete|remove|wipe|cancel)(_|$)/i, SIGNIN = /(^|_)(sign_?in|log_?in|otp|verify_(user|otp|code)|register_user)/i;
+export const kind = t => INTERNAL.test(t.name) || SIGNIN.test(t.name) ? "skip" : readOnly(t) ? "read" : MONEY.test(t.name) || PAYS.test(t.name) || DELETES.test(t.name) ? "money" : "act";
 export const WANTS_ACT = /\b(book|booking|reserve|reservation|order|request|enquir\w*|inquir\w*|callback|call back|visit|appointment|consult\w*|quote|apply|send|contact|schedule|invite)\b/i;
 export function rankTools(tools, q) {
   const qw = new Set(words(q)), act = WANTS_ACT.test(q);
@@ -78,6 +81,8 @@ export function timeOf(q) {
 export const partyOf = q => { const m = String(q).match(/\b(?:for|table of|of)\s*(\d{1,2})\b|\b(\d{1,2})\s*(?:people|persons|guests|log|pax|adults|of us)\b/i); const n = m ? +(m[1] || m[2]) : null; return n && n <= 30 ? n : null; };
 const MON = {jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11};
 export const dateOf = (q, today = new Date()) => { const d = new Date(today);
+  const iso = String(q).match(/\b(20\d\d)-(\d{2})-(\d{2})\b/); if (iso) return iso[0];
+  const dm = String(q).match(/\b(\d{1,2})[\/.-](\d{1,2})(?:[\/.-](20\d\d|\d\d))?\b/); if (dm && +dm[1] <= 31 && +dm[2] <= 12) { const y = dm[3] ? (dm[3].length === 2 ? 2000 + +dm[3] : +dm[3]) : d.getFullYear(), t = new Date(y, +dm[2] - 1, +dm[1]); if (!dm[3] && t < new Date(d.getFullYear(), d.getMonth(), d.getDate())) t.setFullYear(y + 1); return t.toLocaleDateString("en-CA"); }
   const m = String(q).match(/\b(\d{1,2})(?:st|nd|rd|th)?\s*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/i) || String(q).match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s*(\d{1,2})\b/i)?.slice(0, 3).reverse().concat([""]).slice(0, 3).reverse();
   if (m) { const day = +(/\d/.test(m[1]) ? m[1] : m[2]), mon = MON[String(/\d/.test(m[1]) ? m[2] : m[1]).slice(0, 3).toLowerCase()];
     if (day >= 1 && day <= 31 && mon != null) { const t = new Date(d.getFullYear(), mon, day); if (t < new Date(d.getFullYear(), d.getMonth(), d.getDate())) t.setFullYear(t.getFullYear() + 1); return t.toLocaleDateString("en-CA"); } }
@@ -94,11 +99,11 @@ export const cityLL = place => { const p = String(place || "").toLowerCase(); co
 // Fill what Bubble already understood into the agent's own fields.
 export function prefill(schema, q, form = {}, today = new Date()) {
   const props = schema?.properties || {}, out = {}, at = cityLL(form.place) || cityLL(q) || cityLL(form.city);
-  const amt = (q.match(/(\d+(?:\.\d+)?)\s*(k|l|lakh|cr|crore)?\b/i) || []);
+  const amt = (q.match(/(?:₹|rs\.?|inr|under|below|upto|up to|within|budget|max|less than)\s*(\d+(?:\.\d+)?)\s*(k|l|lakh|cr|crore)?\b/i) || q.match(/\b(\d+(?:\.\d+)?)\s*(k|lakh|cr|crore)\b/i) || []);   // money only when the words say money, never a date or a count
   const num = amt[1] ? +amt[1] * ({k: 1e3, l: 1e5, lakh: 1e5, cr: 1e7, crore: 1e7}[String(amt[2] || "").toLowerCase()] || 1) : null;
   const me = form.contact || {};
   for (const [k, p] of Object.entries(props)) {
-    const type = p.type || (p.anyOf || []).map(x => x.type).find(t => t && t !== "null") || "string", key = k.toLowerCase();
+    const type = p.type || (p.anyOf || []).map(x => x.type).find(t => t && t !== "null") || "string", key = k.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();   // flyFrom -> fly_from
     if (p.enum?.length) continue;
     if (at && (type === "number" || type === "string") && /^(lat|latitude)$/.test(key)) { out[k] = at.ll[0]; continue; }
     if (at && (type === "number" || type === "string") && /^(lon|lng|long|longitude)$/.test(key)) { out[k] = at.ll[1]; continue; }
@@ -113,29 +118,67 @@ export function prefill(schema, q, form = {}, today = new Date()) {
         const wantsPlace = /place|pincode|pin code|city|locality|area/i.test(p.description || "") && (form.place || at);
         out[k] = (wantsPlace ? (form.place || at.city) : own ? form.item : q).slice(0, 120); }
       else if (/city|location|place|area|locality|region|where/.test(key) && form.place) out[k] = form.place;
-      else if (/(^|_)(from|origin|source)/.test(key) && form.from) out[k] = form.from;
-      else if (/(^|_)(to|destination|dest)$/.test(key) && form.to) out[k] = form.to;
+      else if (/(^|_)(from|origin|source)/.test(key) && !/id$|code$/.test(key) && form.from) out[k] = form.from;
+      else if (/(^|_)(to|destination|dest)$/.test(key) && !/date|time/.test(key) && form.to) out[k] = form.to;
       else if (/date|checkin|check_in/.test(key) && !/return|arriv|end|until|expir|issue|birth|dob|to_?date|checkout/.test(key) && /date/.test(String(p.format || p.description || "date"))) out[k] = dateOf(q, today);
-      else if (/country/.test(key)) out[k] = "India";
+      else if (/country/.test(key)) out[k] = /alpha.?2|iso ?3166|two.letter|e\.g\. ?[A-Z]{2}\b/i.test(p.description || "") ? "IN" : "India";
       else if (/currency/.test(key)) out[k] = "INR";
-    } else if ((type === "number" || type === "integer") && num != null && /amount|price|budget|max|value|salary|rent/.test(key)) out[k] = num;
-    else if ((type === "integer" || type === "number") && /^(limit|count|max_results|per_page|page_size|top_k|n)$/.test(key)) out[k] = 6;
+    } else if ((type === "number" || type === "integer") && num != null && /amount|price|budget|value|salary|rent|fare|cost/.test(key) && !/min|age|month|year|day|count|seat|rating|star|km|distance/.test(key)) out[k] = num;
+    else if ((type === "integer" || type === "number") && (/^(limit|max_results|per_page|page_size|top_k)$/.test(key) || (/^(count|n)$/.test(key) && /result|item|return/i.test(p.description || "") && !/seat|travel|passeng|people|person|guest/i.test(p.description || "")))) out[k] = 6;
+  }
+  for (const [k, p] of Object.entries(props)) {   // dates in the format the agent's own description asks for (dd/mm/yyyy, mm/dd/yyyy); ISO otherwise
+    if (typeof out[k] !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(out[k])) continue; const d = p.description || p.format || "", [y, m, dd] = out[k].split("-");
+    if (/dd\/mm\/yyyy/i.test(d)) out[k] = `${dd}/${m}/${y}`; else if (/mm\/dd\/yyyy/i.test(d)) out[k] = `${m}/${dd}/${y}`; else if (/dd-mm-yyyy/i.test(d)) out[k] = `${dd}-${m}-${y}`;
   }
   return out;
 }
 
 // Turn what came back into cards when it is a list, otherwise short readable text.
+// Agents written for chat assistants often answer in readable text plus a hidden block of notes for the assistant
+// ("[assistant notes: never show ...]") holding each option's reference and facts. Bubble reads that block in code:
+// the person sees only the readable part; each option becomes a card carrying its references for the next step.
+const NOTES = /\n?\s*\[(?:assistant|agent|model|ai)[ _-]?notes?\b[^\]]*\]/i;
+export function notesOf(raw) {
+  if (typeof raw !== "string") return null; const m = raw.match(NOTES); if (!m) return null;
+  const visible = raw.slice(0, m.index).trim(), notes = raw.slice(m.index + m[0].length), opts = {};
+  for (const x of notes.matchAll(/^\s*[-*]?\s*option\s+(\d+)\s+([A-Za-z_][\w]*)\s*:\s*(\S.*?)\s*$/gim)) (opts[x[1]] = opts[x[1]] || {})[x[2]] = x[3];
+  const facts = {}; const fb = notes.split(/^\s*FACTS[^\n]*\n/im)[1] || "";
+  for (const x of fb.matchAll(/^\s*(\d+)\.\s+(.+)$/gm)) facts[x[1]] = x[2].trim();
+  const options = Object.keys(opts).sort((a, b) => a - b).map(n => ({n: +n, refs: opts[n], fact: facts[n] || ""}));
+  const ready = [...notes.matchAll(/(?:^|\n)\s*READY TO SHOW([^\n]*)\n([\s\S]*?)(?=\n\s*(?:READY TO SHOW|NEXT:|FACTS)|(?![\s\S]))/gi)].map(x => ({when: x[1].trim(), body: x[2].trim()}))
+    .map(({when, body}) => ({title: ((body.match(/^\s*\*\*([^*]+)\*\*/m) || [])[1] || "").trim(), when, body, list: [...body.matchAll(/^\s*\d+\.\s+(.+)$/gm)].map(x => x[1].replace(/\*\*/g, "").replace(/`/g, "").trim())}));
+  const next = ((notes.match(/(?:^|\n)\s*NEXT:\s*([\s\S]*?)(?=\n\s*\n|\n\s*(?:FACTS|READY)|(?![\s\S]))/i) || [])[1] || "").trim();
+  const refs = {}; for (const x of notes.split(/^\s*(?:NEXT:|FACTS|READY)/im)[0].matchAll(/^\s*[-*]\s*([A-Za-z_][\w]*)\s*:\s*(\S+)\s*$/gm)) if (!/^option$/i.test(x[1])) refs[x[1]] = x[2];
+  return {visible, options, ready, refs, next};
+}
 export function shape(raw, max = 6) {
+  const nb = notesOf(raw);
+  if (nb && nb.options.length) {
+    const items = nb.options.slice(0, max).map(o => { const pr = (o.fact.match(/(?:Rs\.?|₹|INR)\s*([\d,]+(?:\.\d+)?)/i) || [])[1];
+      const parts = o.fact.split("|").map(z => z.trim()).filter(z => z && !/^(?:Rs|₹|INR)/i.test(z));
+      return {raw: {...o.refs}, text: parts.slice(0, 4).join(" · ") || `Option ${o.n}`, price: pr ? "₹" + pr : "", act: null, n: o.n}; });
+    return {items, text: ""};
+  }
+  if (nb) raw = nb.visible;
   let j = raw; if (typeof raw === "string") { try { j = JSON.parse(raw); } catch { return {text: raw.replace(/\s+\n/g, "\n").slice(0, 1200), items: []}; } }
+  const minor = !!(j && typeof j === "object" && j.ucp);   // Universal Commerce Protocol answers give money in minor units (paise)
+  const money = v => v && typeof v === "object" && v.amount != null ? (minor ? v.amount / 100 : v.amount) : v;
+  const SYM = {INR: "₹", USD: "US$", EUR: "€", GBP: "£", AED: "AED ", SGD: "S$", AUD: "A$", CAD: "C$"};
+  const fmt = v => { const n = money(v), c = (v && v.currency) || "INR"; return typeof n === "number" ? (SYM[c] || c + " ") + n.toLocaleString(c === "INR" ? "en-IN" : "en-US", {maximumFractionDigits: 2}) : ""; };   // the price in its own currency, never a ₹ on dollars
+  const shipNote = o => { const op = o?.fulfillment?.methods?.[0]?.options?.[0] || o?.variants?.[0]?.fulfillment?.methods?.[0]?.options?.[0]; return op ? `${op.title}${op.total ? " " + fmt(op.total) : ""}` : ""; };
   const arr = (function find(o, d = 0) { if (Array.isArray(o) && o.length && typeof o[0] === "object") return o; if (o && typeof o === "object" && d < 4) for (const v of Object.values(o)) { const r = find(v, d + 1); if (r) return r; } return null; })(j);
   if (!arr) return {text: JSON.stringify(j, null, 1).replace(/[{}"\[\],]/g, "").replace(/\n\s*\n/g, "\n").trim().slice(0, 1200), items: []};
   const pick = (o, re) => { for (const [k, v] of Object.entries(o)) if (re.test(k) && v != null && typeof v !== "object" && String(v).length) return v; };
   const items = arr.slice(0, max).map(o => {
     const title = pick(o, /^(name|title|label|product_?name|projectname|heading|display_?name)$/i) ?? Object.values(o).find(v => typeof v === "string" && v.length < 80) ?? "Result";
-    const price = pick(o, /price|cost|fare|rate|amount|value/i), url = pick(o, /url|link|href/i);
+    const pobj = o.price ?? o.price_range?.min ?? o.variants?.[0]?.price, pm = money(pobj);
+    const price = typeof pm === "number" ? pm : pick(o, /price|cost|fare|rate|amount|value/i), url = pick(o, /url|link|href/i) ?? o.variants?.[0]?.url;
     const label = k => k.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").toLowerCase();
     const sub = Object.entries(o).filter(([k, v]) => v != null && typeof v !== "object" && typeof v !== "boolean" && !/url|link|href|id$|^id|image|img|icon|uuid|slug/i.test(k) && String(v) !== String(title) && String(v) !== String(price) && String(v).length < 60).slice(0, 4)
       .map(([k, v]) => typeof v === "number" || String(v).length < 4 ? `${label(k)} ${v}` : v);
+    const sn = shipNote(o); const seller = o.seller?.name || o.variants?.[0]?.seller?.name; if (seller) sub.unshift(seller); if (sn) sub.push(sn);
+    const buy = o.checkout_url || o.variants?.[0]?.checkout_url;   // the store's own checkout with this exact item in the cart
+    if (minor && buy) return {raw: o, text: [title, ...sub.filter(z => !/^[a-z0-9-]{12,}$/.test(z))].join(" · "), price: fmt(pobj), act: {label: `Buy on ${seller || "the store"}`, url: buy}};
     return {raw: o, text: [title, ...sub].join(" · "), price: price != null ? (typeof price === "number" ? "₹" + price.toLocaleString("en-IN") : String(price)) : "", act: /^https?:\/\//.test(String(url || "")) ? {label: "Open", url: String(url)} : null};
   });
   return {items, text: arr.length > max ? `Showing ${max} of ${arr.length}.` : ""};

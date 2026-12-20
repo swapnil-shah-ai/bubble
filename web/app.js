@@ -96,7 +96,8 @@ function showRefined(q, rf) {
   say(`How Bubble did this: filtered the last answer on this device · ${pool.items.length} results checked · no new request sent to anyone${got.length > SHOW ? ` · showing ${SHOW} of ${got.length}` : ""}`, "trace"); scroll();
 }
 function showLive(r, ms) {
-  const L = r.live; setPool(L.items, card, L.title, L.by); const shown = (L.items || []).slice(0, SHOW); lastItems = shown.filter(x => x.act);
+  const L = r.live;
+  if (L.generic) { const g = L.generic; if (L.title) out.appendChild(el("div", "rtitle", L.title)); showStep(g.ag, g.who, g.raw, {q: lastQ, form: r.form, args: g.args}, g.tool, null); trace(r, L, ms); lastKind = "generic"; return; } setPool(L.items, card, L.title, L.by); const shown = (L.items || []).slice(0, SHOW); lastItems = shown.filter(x => x.act);
   if (r.form?.memUsed?.length) say("Using: " + r.form.memUsed.join(", "), "using");
   if (L.title) out.appendChild(el("div", "rtitle", L.title));
   if (L.text) say(L.text, "bot");
@@ -107,6 +108,12 @@ function showLive(r, ms) {
   if (lastItems.length > 1) say(L.kind === "property" ? "Say 'open 2' to see one on the listing site." : "Say 'book 2' or 'cheapest' to pick one.", "dim");
   lastKind = L.kind || "";
   scroll();
+  if (r.form?.need === "shopping") alsoGeneric("shopping-stores", r, "Also on Shop (Shopify stores). Buy opens the store's own checkout with this item in the cart; any India shipping fee is shown on the card. You pay on the store's page.");
+  if (r.form?.need === "flight" && !(L.items || []).length) alsoGeneric("flight-world", r, "Flights from Kiwi.com. Book opens that exact itinerary on Kiwi.com.");
+}
+async function alsoGeneric(need, r, note) {
+  try { const g = await F.generic(need, lastQ, {item: r.form?.item, from: r.form?.from, to: r.form?.to}); if (!g) return;
+    say(note, "dim"); showStep(g.ag, g.who, g.raw, {q: lastQ, form: r.form, args: g.args}, g.tool, null); } catch {}
 }
 let lastKind = "";
 const ORD = {first: 1, pehla: 1, pehli: 1, "1st": 1, second: 2, dusra: 2, dusri: 2, "2nd": 2, third: 3, teesra: 3, "3rd": 3, last: -1, cheapest: "c", sasta: "c", sabse: "c"};
@@ -159,7 +166,7 @@ async function handle(q, opt = {}) {
   if (cm) { const want = cm[1].toLowerCase().replace(/[^a-z0-9 ]/g, ""), a = AG.AGENTS.find(x => x.login && (x.name.toLowerCase().includes(want) || x.id === want.replace(/ /g, "")));
     if (!a) { say(`Bubble doesn't know an app called "${cm[1]}" that needs connecting. Apps you can connect: ${AG.AGENTS.filter(x => x.login && AG.usable(x)).map(x => x.name).join(", ")}.`, "bot"); return; }
     if (!AG.usable(a)) { say(`${a.name} only lets apps it has approved connect, so Bubble can't connect it yet.`, "bot"); return; }
-    say(`Asking ${a.name} to open its own sign-in page. Bubble never sees your password; the access stays on this device.`, "bot");
+    say(`${a.name}'s agent only works for signed-in customers, so it needs you to sign in once. You sign in on ${a.name}'s own page - Bubble never sees your password and stores nothing on any server. The access stays on this device; say "disconnect" to remove it.`, "bot");
     try { location.href = await AG.startConnect(a, "/"); } catch (e) { say(`${a.name} said: ${e.message}`, "bot"); }
     return; }
   if (/^(disconnect|logout|log out)\b/i.test(q)) { AG.AGENTS.forEach(AG.disconnect); say("Disconnected every app. Bubble holds no app access on this device.", "bot"); return; }
@@ -317,16 +324,17 @@ function resultButtons(raw, who) {
 }
 // ---- one step of any agent, through the schema bridge: the form comes from the company's own tool description, filled with what
 // Bubble understood and with IDs carried from the previous answer. Actions need Review, a dry run when the company offers one, and Confirm.
-const HIDE = /^(agent_?name|agent|client|source|utm\w*|dry_run|idempotency_key|terms_accepted_at|user_agent)$/i;
+const HIDE = /^(agent_?name|agent|client|source|utm\w*|dry_run|idempotency_key|terms_accepted_at|user_agent|confirmed|user_confirmed|channel|sign_?in)$/i;
 const emb = async s => { if (slowEars >= 2) throw new Error("slow"); return (await within(ears.createEmbedding({input: s}), 4000)).data[0].embedding; };
 function inputFor(f, v) {
-  let inp; if (f.en) { inp = el("select"); if (!f.req) { const o0 = el("option", "", "Any"); o0.value = ""; inp.appendChild(o0); } f.en.forEach(z => { const o = el("option", "", String(z)); o.value = z; inp.appendChild(o); }); }
+  let inp; if (f.en) { inp = el("select"); if (!f.req || v == null) { const o0 = el("option", "", f.req ? "Choose…" : "Any"); o0.value = ""; inp.appendChild(o0); } f.en.forEach((z, i) => { const o = el("option", "", String(f.lab?.[i] ?? z)); o.value = z; inp.appendChild(o); }); }
   else if (f.ty === "boolean") { inp = el("input"); inp.type = "checkbox"; }
   else { inp = el("input"); inp.type = /email/i.test(f.k) ? "email" : /phone|mobile|whatsapp/i.test(f.k) ? "tel" : /YYYY-MM-DD/.test(f.desc) || /(^|_)date$/i.test(f.k) ? "date" : f.ty === "integer" || f.ty === "number" ? "number" : "text"; inp.placeholder = String(f.p.default ?? f.p.examples?.[0] ?? ""); }
   if (v != null) { if (inp.type === "checkbox") inp.checked = !!v; else inp.value = Array.isArray(v) ? v.join(", ") : v; }
   inp.dataset.t = f.ty; return inp;
 }
-const label = f => `${f.k.replace(/_/g, " ")}${f.req ? " *" : ""}${f.desc && !PERSONAL.test(f.k) ? " - " + f.desc.slice(0, 90) : ""}`;
+const human = k => String(k).replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/_/g, " ").toLowerCase();
+const label = f => `${human(f.k)}${f.req ? " *" : ""}${f.desc && !PERSONAL.test(f.k) ? " - " + f.desc.slice(0, 90) : ""}`;
 function drawFields(box, fs, pre) {
   for (const f of fs) {
     if (B.isId(f.k) && pre[f.k] != null) { const h = el("input"); h.type = "hidden"; h.value = pre[f.k]; h.dataset.k = f.k; h.dataset.t = f.ty; box.append(h); continue; }
@@ -345,19 +353,29 @@ function collect(box, fs) {
     if (f.sub && Array.isArray(args[f.k])) args[f.k].forEach((o, i) => { for (const s of f.sub) if (s.req && (o || {})[s.k] == null) missing.push(`${f.k.replace(/_/g, " ").replace(/s$/, "")} ${i + 1} ${s.k.replace(/_/g, " ")}`); }); }
   return {args, missing};
 }
-const flatSum = args => Object.entries(args).filter(([k]) => !B.isId(k) && !HIDE.test(k)).map(([k, v]) => `${k.replace(/_/g, " ")}: ${Array.isArray(v) ? v.map(o => typeof o === "object" ? Object.values(o).join(" ") : o).join("; ") : v}`).join("\n");
+const flatSum = args => Object.entries(args).filter(([k]) => !B.isId(k) && !HIDE.test(k)).map(([k, v]) => `${human(k)}: ${Array.isArray(v) ? v.map(o => typeof o === "object" ? Object.values(o).join(" ") : o).join("; ") : v}`).join("\n");
 async function stepForm(ag, who, t, ctx, after, opt = {}) {
   const box = el("div", "fform"); if (after?.after) after.after(box); else out.appendChild(box);
   const act = FD.kind(t) === "act", fs = B.fieldsOf(t.inputSchema).filter(f => !HIDE.test(f.k)).sort((a, b) => b.req - a.req).slice(0, 14);
   const pre = {...await B.fill(t, who.host, {...ctx, contact: contact.get()}, ears ? emb : null), ...(opt.pre || {})};
   box.append(el("div", "tname", `${who.name}: ${opt.title || t.title || t.name.replace(/_/g, " ")}${act ? " ✋" : ""}`));
-  const fields = el("div"); box.append(fields); drawFields(fields, fs, pre);
+  const ready = ctx.ready || [];
+  for (const f of fs) if (!f.en && f.ty === "string") { const kw = f.k.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().replace(/point|_/g, " ").trim().split(/\s+/)[0];
+    const b = kw.length > 3 && ready.find(r => r.list.length && new RegExp(kw.slice(0, 4), "i").test(r.when + " " + r.title));
+    if (b) { f.lab = b.list; f.en = b.list.map(x => x.replace(/^\s*\d{1,2}[:.]\d{2}\s*(?:am|pm)?\s*[·|-]\s*/i, "").trim()); } }   // show the time, send the stop's name
+  // What the person sees: what they must fill or choose, and anything personal. The rest (already known, or optional extras) stays under "More options".
+  const main = fs.filter(f => (f.req && !(B.isId(f.k) && pre[f.k] != null)) || PERSONAL.test(f.k) || f.sub), extra = fs.filter(f => !main.includes(f));
+  if (!act && main.every(f => !f.req || pre[f.k] != null) && !opt.form) { box.remove(); const w = el("div"); if (after?.after) after.after(w); else out.appendChild(w);   // a lookup with nothing to fill: just do it
+    const args = Object.fromEntries(Object.entries(pre).filter(([, v]) => v != null && v !== "")); return finishLookup(ag, who, t, ctx, args, w); }
+  const fields = el("div"); box.append(fields); drawFields(fields, main, pre);
+  if (extra.length) { const more = el("details", "more"); more.append(el("summary", "", "More options")); const mx = el("div"); more.append(mx); drawFields(mx, extra, pre); fields.append(more); }
   const personal = fs.some(f => PERSONAL.test(f.k) || f.sub?.some(s => PERSONAL.test(s.k)));
   let cb; if (personal) { const keep = el("label", "keep"); cb = el("input"); cb.type = "checkbox"; cb.checked = !!contact.get().name; keep.append(cb, document.createTextNode(" Remember my name, phone and email on this device only")); box.append(keep); }
   const row = el("div", "row"); box.append(row);
   const send = async (args, dry) => {
     if (t.inputSchema?.properties?.idempotency_key && !args.idempotency_key) args.idempotency_key = (crypto.randomUUID?.() || String(Date.now()));
     if (args.terms_accepted && t.inputSchema?.properties?.terms_accepted_at) args.terms_accepted_at = new Date().toISOString();
+    if (act && !dry) for (const k of ["confirmed", "user_confirmed"]) if (t.inputSchema?.properties?.[k]) args[k] = true;   // set only by the person's own Confirm tap
     return ag.m.call(t.name, dry ? {...args, dry_run: true} : args);
   };
   const finish = async args => {
@@ -387,20 +405,31 @@ async function stepForm(ag, who, t, ctx, after, opt = {}) {
   button(row, "Cancel", () => { box.remove(); say("Cancelled. Nothing was sent.", "dim"); });
   scroll(); return box;
 }
+async function finishLookup(ag, who, t, ctx, args, at) {
+  const w = say(`Asking ${who.name}…`, "dim"), t0 = performance.now();
+  try { const raw = await ag.m.call(t.name, args); w.remove();
+    if (/^ERROR:/.test(raw)) { say(`${who.name} said: ${raw.slice(7, 300)}`, "err"); return; }
+    showStep(ag, who, raw, {...ctx, args}, t, at);
+    say(`How Bubble did this: asked ${who.name}'s own agent, tool "${t.name}" · ${((performance.now() - t0) / 1000).toFixed(1)} s · nothing stored on Bubble's servers`, "trace");
+  } catch (e) { w.textContent = `${who.name}'s agent didn't answer (${e.message.slice(0, 80)}).`; }
+}
 // After any answer: cards for a list (Pick moves an item to its next step), buttons for the next steps the answer allows, and its links.
 function showStep(ag, who, raw, ctx, t, after) {
-  const json = (() => { try { return JSON.parse(raw); } catch { return raw; } })(), tools = ag.list || [], res = FD.shape(raw);
+  const nb = FD.notesOf(raw); if (nb) { ctx = {...ctx, ready: nb.ready}; if (!nb.options.length) raw = nb.visible; }
+  const json = (() => { try { return JSON.parse(raw); } catch { return nb && Object.keys(nb.refs).length ? nb.refs : raw; } })(), tools = ag.list || [], res = FD.shape(raw);
   const rows = res.items.map(it => ({it, nx: it.raw ? B.nextTools(tools, json, it.raw) : []}));
   const useful = rows.some(r => r.nx.length || r.it.price || r.it.act);
   const render = it => { const c = card(it), nx = it.raw ? B.nextTools(tools, json, it.raw) : [];
-    if (nx.length) button(c.querySelector(".side"), FD.kind(nx[0]) === "act" ? "Book" : "Pick", () => stepForm(ag, who, nx[0], {...ctx, party: partyCarry(ctx).adults, carry: {...B.carryFrom(json, it.raw), ...partyCarry(ctx, json)}}, c));
+    if (nx.length && !it.act) button(c.querySelector(".side"), FD.kind(nx[0]) === "act" ? "Book" : "Pick", () => stepForm(ag, who, nx[0], {...ctx, party: partyCarry(ctx).adults, carry: {...B.carryFrom(json, it.raw), ...partyCarry(ctx, json)}}, c));
     return c; };
   if (useful) { const all = FD.shapeAll ? FD.shapeAll(raw) : res.items; setPool(all, render, `${who.name} results`, who.name);
     for (const it of all.slice(0, SHOW)) out.appendChild(render(it)); lastItems = all.slice(0, SHOW).filter(x => x.act || x.raw);
     if (all.length > SHOW) say(`Showing ${SHOW} of ${all.length}. Narrow it down: 'only morning', 'under 5000', 'cheapest'.`, "dim"); }
-  const sum = useful ? "" : summary(json) || res.text; if (sum) say(sum, "bot");
-  const nxt = B.nextTools(tools, json, null).filter(x => x.name !== t.name).slice(0, 2);
-  if (nxt.length) { const d = say("Next:", "dim"); for (const n of nxt) button(d, `${FD.kind(n) === "act" ? "✋ " : ""}${n.title || n.name.replace(/_/g, " ")}`, () => stepForm(ag, who, n, {...ctx, party: partyCarry(ctx, json).adults, carry: {...B.carryFrom(json), ...partyCarry(ctx, json)}}, d)); }
+  const sum = useful ? "" : (nb && !nb.options.length ? nb.visible.replace(/\*\*/g, "").replace(/`/g, "").replace(/^\|[:\- |]+\|$/gm, "").replace(/^\|\s*|\s*\|$/gm, "").replace(/\s*\|\s*/g, "  ") : summary(json) || res.text); if (sum) say(sum, "bot");
+  for (const r of (nb?.ready || []).filter(r => r.body)) { const d = el("details", "ready"); d.append(el("summary", "", r.title || "More"), el("div", "line bot", r.body.replace(/\*\*/g, ""))); out.appendChild(d); }
+  const keep = Object.fromEntries(Object.entries(ctx.args || {}).filter(([k]) => !/^(dry_run|confirmed|channel)$/.test(k)));
+  const nxt = useful && res.items.every(i => i.act) ? [] : B.nextTools(tools, json, null, true, nb?.next || "").filter(x => x.name !== t.name && !(nb?.options.length)).slice(0, 2);
+  if (nxt.length) { const d = say("Next:", "dim"); for (const n of nxt) button(d, `${FD.kind(n) === "act" ? "✋ " : ""}${n.title || n.name.replace(/_/g, " ")}`, () => stepForm(ag, who, n, {...ctx, party: partyCarry(ctx, json).adults, carry: {...B.carryFrom(json), ...keep, ...partyCarry(ctx, json)}}, d)); }   // what the person chose wins over the agent's internal codes
   resultButtons(raw, who.name); scroll();
 }
 // A short readable summary of an answer that is not a list: its plain facts, prices and notes.
