@@ -7,7 +7,7 @@ import * as R from "./route.js";
 import {A2A, fetchCard} from "./a2a.js";
 import * as F from "./flows.js";
 import * as A2F from "./a2aflows.js";
-export const VERSION = "bubble 2.0.0";
+export const VERSION = "bubble 2.0 beta";
 
 // A2A agents Bubble knows, by need. Empty for India today (none published); adding one = one line.
 export const A2A_AGENTS = {};
@@ -86,7 +86,8 @@ export async function handle(q0, {model, embed, memory, relay, approve = async (
     try {
       const live = await F.run(form, fq, {memory, log});
       if (live && (live.items?.length || live.ask || live.needsConnect?.length)) { out.live = live; out.kind = live.items?.length ? "live" : live.needsConnect?.length ? "connect" : "ask"; if (out.kind !== "connect") return out;
-        out.text = `Connect ${live.needsConnect.map(a => a.name).join(" or ")} once and Bubble shows live menus, prices and delivery times right here. Until then, the app opens with your search filled in:`; }
+        out.connect = live.needsConnect.map(a => ({id: a.id, name: a.name}));
+        out.text = `${live.needsConnect[0].name}'s own agent can do this here once you connect.\nIt stays between you and ${live.needsConnect[0].name}.\nOr open the app with your search filled in.`; }
     } catch (e) { log("agent error: " + e.message); out.agentError = e.message; }
   }
   onQuick(out);

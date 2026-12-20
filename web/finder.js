@@ -59,7 +59,7 @@ const MONEY = /(^|_|-|\b)(pay|payment|payout|upi|transfer|withdraw|wallet|refund
 const INTERNAL = /(pulse|telemetry|analytics|tracking|heartbeat|^log_|_log$|_batch$|report_correction|feedback|^ping$|^health)/i;
 // Pays, moves money or deletes: never. Signs in with codes or passwords inside Bubble: never (sign-in happens on the company's own page).
 // Creates or reserves something (even if the company marks it "destructive"): an action, done only after the user's Confirm.
-const PAYS = /(^|_)(complete_checkout|checkout_complete|spend|charge|capture)(_|$)/i, DELETES = /(^|_)(delete|remove|wipe|cancel)(_|$)/i, SIGNIN = /(^|_)(sign_?in|log_?in|otp|verify_(user|otp|code)|register_user)/i;
+const PAYS = /(^|_)(complete_checkout|checkout_complete|spend|charge|capture)(_|$)/i, DELETES = /(^|_)(delete|remove|wipe|cancel)(_|$)/i, SIGNIN = /(^|_)(sign_?in|log_?in|sign_?up|otp|verify_(user|otp|code)|register_user|create_account|start_account|account_connection|signup)/i;   // no sign-in codes and no account creation inside Bubble
 export const kind = t => INTERNAL.test(t.name) || SIGNIN.test(t.name) ? "skip" : readOnly(t) ? "read" : MONEY.test(t.name) || PAYS.test(t.name) || DELETES.test(t.name) ? "money" : "act";
 export const WANTS_ACT = /\b(book|booking|reserve|reservation|order|request|enquir\w*|inquir\w*|callback|call back|visit|appointment|consult\w*|quote|apply|send|contact|schedule|invite)\b/i;
 export function rankTools(tools, q) {
@@ -67,8 +67,10 @@ export function rankTools(tools, q) {
   return tools.filter(t => ["read", "act"].includes(kind(t))).map(t => { const nw = new Set(words(t.name.replace(/_/g, " "))), dw = new Set(words(t.description || ""));
     let s = 0; for (const w of qw) { if (nw.has(w)) s += 2; else if (dw.has(w)) s += 1; } if (/search|find|list|lookup|get/i.test(t.name)) s += 0.3;
     t.__act = kind(t) === "act"; if (t.__act) s += act ? 1.5 : -1.5; return {t, s}; })
-    .sort((a, b) => b.s - a.s).map(x => x.t);
+    .sort((a, b) => (startOk(b.t) - startOk(a.t)) || b.s - a.s).map(x => x.t);   // a first step never needs an ID the person doesn't have yet
 }
+const ID_REQ = /(^|_)(id|ids|slug|uuid|code|ref|token|session)$/i;
+const startOk = t => (t.inputSchema?.required || []).some(k => ID_REQ.test(String(k).replace(/([a-z0-9])([A-Z])/g, "$1_$2"))) ? 0 : 1;
 
 // Time and party size in the user's words: "8 pm", "8:30", "tonight", "for 4", "4 log"
 export function timeOf(q) {
@@ -129,6 +131,10 @@ export function prefill(schema, q, form = {}, today = new Date()) {
   for (const [k, p] of Object.entries(props)) {   // dates in the format the agent's own description asks for (dd/mm/yyyy, mm/dd/yyyy); ISO otherwise
     if (typeof out[k] !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(out[k])) continue; const d = p.description || p.format || "", [y, m, dd] = out[k].split("-");
     if (/dd\/mm\/yyyy/i.test(d)) out[k] = `${dd}/${m}/${y}`; else if (/mm\/dd\/yyyy/i.test(d)) out[k] = `${m}/${dd}/${y}`; else if (/dd-mm-yyyy/i.test(d)) out[k] = `${dd}-${m}-${y}`;
+  }
+  for (const [k, p] of Object.entries(props)) {   // never send a number outside the tool's own limits
+    if (typeof out[k] !== "number") continue; const mx = p.maximum ?? (p.anyOf || []).find(z => z.maximum != null)?.maximum, mn = p.minimum ?? (p.anyOf || []).find(z => z.minimum != null)?.minimum;
+    if (mx != null && out[k] > mx) out[k] = mx; if (mn != null && out[k] < mn) out[k] = mn;
   }
   return out;
 }

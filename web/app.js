@@ -108,6 +108,9 @@ function showLive(r, ms) {
   if (lastItems.length > 1) say(L.kind === "property" ? "Say 'open 2' to see one on the listing site." : "Say 'book 2' or 'cheapest' to pick one.", "dim");
   lastKind = L.kind || "";
   scroll();
+  if (r.form?.need === "food") { const need = AG.forNeed("food").filter(a => a.login && !AG.connected(a));   // the ordering agent, offered where the order would happen
+    if (need.length) { const d = say(`Want ${need[0].name}'s own agent to place this order here?\nConnect once. It stays between you and ${need[0].name}.`, "dim");
+      for (const a of need.slice(0, 1)) button(d, `Connect ${a.name}`, () => { store.setItem("bubble.afterConnect", lastQ); handle(`connect ${a.name}`); }); } }
   if (r.form?.need === "shopping") alsoGeneric("shopping-stores", r, "Also on Shop (Shopify stores). Buy opens the store's own checkout with this item in the cart; any India shipping fee is shown on the card. You pay on the store's page.");
   if (r.form?.need === "flight" && !(L.items || []).length) alsoGeneric("flight-world", r, "Flights from Kiwi.com. Book opens that exact itinerary on Kiwi.com.");
 }
@@ -153,6 +156,8 @@ function offerDownload() {
   button(d, "Download 0.3 GB", async () => { d.remove(); try { await loadEars(); } catch {} });
 }
 
+// The one note shown whenever a company needs the person to sign in (same words for every company).
+const connectNote = n => `Connect ${n} so its own agent can do this for you here.\nYou sign in on ${n}'s page, not in Bubble.\nIt stays between you and ${n}.\nBubble opens no session and stores nothing.\nSay "disconnect" any time.`;
 // ---- conversation: one request at a time; newest wins
 let lock = Promise.resolve(), current = 0, lastQ = ""; window.__busy = 0;
 const friendly = e => /fetch|network|Load failed|timed? ?out/i.test(e.message) ? "Couldn't reach the company's agent. Check your connection and try again." : "Something went wrong. Try rephrasing, or tap Feedback.";
@@ -166,7 +171,7 @@ async function handle(q, opt = {}) {
   if (cm) { const want = cm[1].toLowerCase().replace(/[^a-z0-9 ]/g, ""), a = AG.AGENTS.find(x => x.login && (x.name.toLowerCase().includes(want) || x.id === want.replace(/ /g, "")));
     if (!a) { say(`Bubble doesn't know an app called "${cm[1]}" that needs connecting. Apps you can connect: ${AG.AGENTS.filter(x => x.login && AG.usable(x)).map(x => x.name).join(", ")}.`, "bot"); return; }
     if (!AG.usable(a)) { say(`${a.name} only lets apps it has approved connect, so Bubble can't connect it yet.`, "bot"); return; }
-    say(`${a.name}'s agent only works for signed-in customers, so it needs you to sign in once. You sign in on ${a.name}'s own page - Bubble never sees your password and stores nothing on any server. The access stays on this device; say "disconnect" to remove it.`, "bot");
+    say(connectNote(a.name), "bot");
     try { location.href = await AG.startConnect(a, "/"); } catch (e) { say(`${a.name} said: ${e.message}`, "bot"); }
     return; }
   if (/^(disconnect|logout|log out)\b/i.test(q)) { AG.AGENTS.forEach(AG.disconnect); say("Disconnected every app. Bubble holds no app access on this device.", "bot"); return; }
@@ -198,6 +203,10 @@ async function handle(q, opt = {}) {
       log: m => { status.textContent = /asking|checking/i.test(m) ? m.replace(/^asking (.+)…$/, "Asking $1's agent…").replace(/^checking prices…$/, "Checking prices across stores…") : status.textContent; },
       onQuick: o => { if (my !== current) return; status.remove(); say(o.text, "bot"); linkButtons(o.links); shown = true; }});
     status.remove();
+    if (r.kind === "connect" && r.connect?.length) {   // a food (or other) agent that serves signed-in customers: offer it right here, with why
+      status.remove(); if (!shown) { say(r.text, "bot"); linkButtons(r.links); shown = true; }
+      const d = say("", "dim"); for (const a of r.connect) button(d, `Connect ${a.name} for an order done by its agent`, () => { store.setItem("bubble.afterConnect", q); handle(`connect ${a.name}`); });
+      scroll(); return; }
     if (r.live && r.kind !== "connect") { showLive(r, performance.now() - t0);
       if (r.live.items?.length && FD.WANTS_ACT.test(q) && !r.live.items.some(i => i.act?.book)) await offerAgents(q, r.form || {}, false, true);
       return; }
@@ -560,7 +569,8 @@ async function boot() {
   intro.append(el("div", "hero", "Your personal agent. Ask for what you need - Bubble asks the companies' own agents and brings back live answers."),
                el("div", "live", "Live today: flights, trains and buses, product prices, restaurant dishes, flats to rent or buy, and new projects with their RERA check. For anything else, Bubble finds an open Indian agent that can answer. Runs on your device - nothing stored on a server. Try one:"));
   out.appendChild(intro);
-  const jc = store.getItem("bubble.justConnected"); if (jc) { store.setItem("bubble.justConnected", ""); say(`${jc} connected.`, "bot"); }
+  const jc = store.getItem("bubble.justConnected"); if (jc) { store.setItem("bubble.justConnected", ""); say(`${jc} connected.`, "bot");
+    const again = store.getItem("bubble.afterConnect"); store.setItem("bubble.afterConnect", ""); if (again) setTimeout(() => handle(again), 300); }   // carry on with what they asked before signing in
   const crashed = pref.get("bubble.loading");
   if (crashed === "talk") { pref.set("bubble.loading", null); pref.set("bubble.talkcrash", true); pref.set("bubble.talk", null); say("This phone ran short of memory last time, so Bubble stopped using that model. Everything else works.", "dim"); }
   else if (crashed) { pref.set("bubble.loading", null); pref.set("bubble.ears", null); say("This phone ran short of memory last time, so Bubble skipped the download. Everything else works.", "dim"); }

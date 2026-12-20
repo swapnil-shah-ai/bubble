@@ -98,5 +98,6 @@ export async function fill(t, host, {q = "", form = {}, contact = {}, carry = {}
     if (slot && fits(f, sv[slot])) out[f.k] = f.ty === "integer" || f.ty === "number" ? +sv[slot] : sv[slot];
   }
   if (out.dry_run != null) delete out.dry_run;
+  for (const f of fieldsOf(t.inputSchema)) if (typeof out[f.k] === "number") { if (f.p.maximum != null && out[f.k] > f.p.maximum) out[f.k] = f.p.maximum; if (f.p.minimum != null && out[f.k] < f.p.minimum) out[f.k] = f.p.minimum; }   // within the tool's own limits
   return out;
 }
