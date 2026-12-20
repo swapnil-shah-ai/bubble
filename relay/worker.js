@@ -13,7 +13,7 @@ const METHODS = new Set(["initialize", "notifications/initialized", "tools/list"
 const CORS = {"Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
   "Access-Control-Allow-Headers": "content-type, accept, mcp-session-id, mcp-protocol-version, authorization",
   "Access-Control-Expose-Headers": "mcp-session-id"};
-const UA = "Bubble/2.0 (personal AI agent; +https://bubble.connectswapnil.workers.dev)";   // who is calling, for the agent's own logs and link tagging
+const UA = "Bubble/2.0 (+https://bubble.connectswapnil.workers.dev)";   // who is calling, for the agent's own logs and link tagging
 const bad = (code, msg) => new Response(JSON.stringify({error: msg}), {status: code, headers: {...CORS, "content-type": "application/json"}});
 export default {
   async fetch(req) {
