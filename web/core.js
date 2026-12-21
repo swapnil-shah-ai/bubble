@@ -8,7 +8,7 @@ import {A2A, fetchCard} from "./a2a.js";
 import * as F from "./flows.js";
 import * as TR from "./translit.js";
 import * as A2F from "./a2aflows.js";
-export const VERSION = "bubble 2.1 beta";
+export const VERSION = "bubble 2.3 beta";
 
 // A2A agents Bubble knows, by need. Empty for India today (none published); adding one = one line.
 export const A2A_AGENTS = {};
@@ -94,7 +94,7 @@ export async function handle(q0, {model, embed, memory, relay, approve = async (
       const live = await F.run(form, fq, {memory, log});
       if (live?.needsConnect?.length && !live.items?.length && form.need === "food" && form.item && !dishTried) {   // show the dishes first; ordering through the signed-in agent is offered under them
         const pl = IN.findPlaces(q).places[0]; if (pl) { const r = await handle(`${form.item} near ${pl.name}`, {model, embed, memory, relay, approve, log, today, onQuick, agents, dishTried: true}); if (r.live?.items?.length) return r; } }
-      if (live && (live.items?.length || live.ask || live.needsConnect?.length)) { out.live = live; out.kind = live.items?.length ? "live" : live.needsConnect?.length ? "connect" : "ask"; if (out.kind !== "connect") return out;
+      if (live && (live.items?.length || live.ask || live.needsConnect?.length)) { out.live = live; out.kind = live.items?.length ? "live" : live.needsConnect?.length ? "connect" : "ask"; if (out.kind === "ask" && live.text) { out.text = live.text; out.links = []; } if (out.kind !== "connect") return out;
         out.connect = live.needsConnect.map(a => ({id: a.id, name: a.name}));
         out.text = `${live.needsConnect[0].name}'s own agent can do this here once you connect.\nIt stays between you and ${live.needsConnect[0].name}.\nOr open the app with your search filled in.`; }
     } catch (e) { log("agent error: " + e.message); out.agentError = e.message;

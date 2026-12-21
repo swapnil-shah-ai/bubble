@@ -48,18 +48,20 @@ async function travel(need, f, q, log, opts = {}) {
   const list = forNeed(need); if (!list.length) return null;
   // Agents marked generic are driven only through their own tool descriptions (no per-company code): Bubble fills the search
   // from what it understood and hands the answer to the step screen, where each next step is the agent's own tool.
+  let noneSaid = null;   // an agent's own "no buses on this route" beats app links
   for (const g of list.filter(x => x.generic)) {
     try { const ag = agent(g); log(`asking ${g.name}…`); await ag.open();
       const t = FD.rankTools(ag.list, q).find(x => FD.kind(x) === "read" && /search|find|list/i.test(x.name)); if (!t) continue;
       const args = await BR.fill(t, new URL(g.url).host, {q, form: {from: city(from), to: city(to)}});
       const raw = await ag.m.call(t.name, args); if (/^ERROR:/.test(raw)) { log(`${g.name}: ${raw.slice(7, 120)}`); continue; }
-      if (!FD.shapeAll(raw).length) { log(`${g.name}: nothing listed`); continue; }
+      if (!FD.shapeAll(raw).length) { log(`${g.name}: nothing listed`); const said = String(FD.notesOf(raw)?.visible || raw).split(/\n\s*\n|\[assistant notes/)[0].replace(/\*\*/g, "").trim();
+        if (/^no (buses|trains|flights)/i.test(said)) noneSaid = {by: g.name, text: `${said}\nTry another date, or a bigger town nearby.`, items: [], ask: true}; continue; }
       return {by: g.name, generic: {ag, who: {name: g.name, host: new URL(g.url).host}, tool: t, raw, args}, items: [{text: g.name}], stats: {checked: FD.shapeAll(raw).length},
         title: `Buses ${city(from)} → ${city(to)}, ${nice(tripDate(q))} (live from ${g.name})${f.from ? "" : opts.homeNote || ""}`};
     } catch (e) { log(`${g.name}: ${e.message}`); }
   }
-  const a = list.find(x => !x.generic); if (!a) return null;
-  const date = tripDate(q), ag = agent(a); log(`asking ${a.name}…`); await ag.open();
+  const a = list.find(x => !x.generic); if (!a) return noneSaid;
+  const date = tripDate(q), ag = agent(a); log(`asking ${a.name}…`); try { await ag.open(); } catch (e) { if (noneSaid) return noneSaid; throw e; }
   if (need === "flight") {
     const o = IATA[key(cityOf(from))], d = IATA[key(cityOf(to))];
     if (!o || !d) return {by: a.name, text: `${a.name} needs an airport - which airport for ${!o ? city(from) : city(to)}?`, items: []};
@@ -74,9 +76,9 @@ async function travel(need, f, q, log, opts = {}) {
       note: fastest ? `Fastest: ${fastest.airline} ${fastest.flightNumber}, ${fastest.duration}, ${rupee(fastest.price)}. Tap Book to finish seat and payment on ${a.name}.` : ""};
   }
   if (need === "bus") {
-    const r = await ag.call("search_buses", {source: cityOf(from), destination: cityOf(to), date, sort_by: "recommended"});
-    if (r.needsDisambiguation) return {by: a.name, text: `${a.name} wasn't sure which ${city(from)} or ${city(to)} - try the full city name.`, items: []};
-    const all = [...(r.buses || []), ...(r.moreBuses || [])];
+    let r; try { r = await ag.call("search_buses", {source: cityOf(from), destination: cityOf(to), date, sort_by: "recommended"}); } catch (e) { if (noneSaid) return noneSaid; throw e; }
+    if (r.needsDisambiguation) return noneSaid || {by: a.name, text: `${a.name} wasn't sure which ${city(from)} or ${city(to)} - try the full city name.`, items: []};
+    const all = [...(r.buses || []), ...(r.moreBuses || [])]; if (!all.length && noneSaid) return noneSaid;
     const night = /\b(raat|night|overnight)\b/i.test(q), morning = /\b(subah|morning)\b/i.test(q);
     const pick = all.filter(x => { const h = parseInt(x.departTime); return night ? (h >= 18 || h < 2) : morning ? (h >= 5 && h < 12) : true; });
     const items = (pick.length ? pick : all).slice(0, 40).map(x => ({text: `${x.operator} · ${x.busType} · ${x.departTime}→${x.arriveTime} · ${x.duration}${x.rating ? ` · ★${x.rating}` : ""}${x.seatsLeft ? ` · ${x.seatsLeft} seats left` : ""}`,

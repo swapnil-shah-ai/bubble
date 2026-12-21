@@ -6,15 +6,25 @@ export const TIERS = [   // best first; each was scored on Bubble's 37-case exam
   {id: "q-4b", repo: "q-4b", shards: ["qwen3.5-4b-q4-tied-00001-of-00002.safetensors", "qwen3.5-4b-q4-tied-00002-of-00002.safetensors"], cfg: "QWEN35_4B_CONFIG", mb: 2800, size: "2.8 GB", gpuMB: 2048, memGB: 8},
   {id: "b2-4b", repo: "b2-4b", shards: ["bonsai2-4b-q2g128.safetensors"], cfg: "QWEN35_4B_CONFIG", mb: 1100, size: "1.1 GB", gpuMB: 1024, memGB: 6, stream: true},
   {id: "b2-2b", repo: "b2-2b", shards: ["bonsai2-2b-q2g128.safetensors"], cfg: "QWEN35_2B_CONFIG", mb: 520, size: "520 MB", gpuMB: 512, memGB: 0, stream: true}];
+export const CPU_TIERS = [
+  {id: "cpu-2b", cpu: true, url: "/m/qwen3.5-2b.gguf", mb: 1281, size: "1.3 GB", memGB: 8, name: "Qwen3.5-2B"},
+  {id: "cpu-08", cpu: true, url: "/m/qwen3.5-0.8b.gguf", mb: 533, size: "533 MB", memGB: 0, name: "Qwen3.5-0.8B"},
+];
 const store = {get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} }};
 // what this device can hold: graphics buffer limit + memory hint (when the browser gives one) + any past reload
 export async function choose() {
-  if (!navigator.gpu) return null;
-  let maxMB = 0; try { const a = await navigator.gpu.requestAdapter(); maxMB = (a?.limits?.maxBufferSize || 0) / 1048576; } catch {}
-  if (!maxMB) return null;
+  let maxMB = 0; if (navigator.gpu) try { const a = await navigator.gpu.requestAdapter(); maxMB = (a?.limits?.maxBufferSize || 0) / 1048576; } catch {}
+  if (!maxMB) return chooseCPU();
   const mem = navigator.deviceMemory || 0, cap = store.get("bubble.llm.cap");   // cap: a tier that made the page reload, never offered again
   const capAt = cap ? TIERS.findIndex(t => t.id === cap) : -1;
-  return TIERS.find((t, i) => i > capAt && maxMB >= t.gpuMB && (t.memGB === 0 || mem >= t.memGB || (!mem && maxMB >= 2 * t.gpuMB))) || null;
+  return TIERS.find((t, i) => i > capAt && maxMB >= t.gpuMB && (t.memGB === 0 || mem >= t.memGB || (!mem && maxMB >= 2 * t.gpuMB))) || chooseCPU();
+}
+// no graphics chip the browser can use: the model runs on the processor (slower, same harness)
+function chooseCPU() {
+  if (typeof WebAssembly !== "object") return null;
+  const mem = navigator.deviceMemory || 0, cap = store.get("bubble.llm.cap"), mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent || "");
+  const capAt = cap ? CPU_TIERS.findIndex(t => t.id === cap) : -1;
+  return CPU_TIERS.find((t, i) => i > capAt && (!mobile || t.memGB === 0) && (t.memGB === 0 || mem >= t.memGB || (!mem && !mobile))) || null;
 }
 // a reload while loading or replying = that model is too big here: remember, step down next time
 export function checkCrash() {
@@ -26,6 +36,14 @@ export const ready = () => !!engine;
 export const current = () => tier;
 export async function load(t, onProgress) {
   store.set("bubble.llm.busy", t.id);
+  if (t.cpu) try {
+    const {newEngine} = await import("./brain.js"), w = newEngine();
+    await w.loadModelFromUrl(location.origin + t.url, {n_ctx: 4096, progressCallback: ({loaded, total}) => onProgress && total && onProgress(Math.min(0.99, loaded / total), false)});
+    engine = {terminate: () => w.exit(), generate: async (p, cb) => {   // same shape as the graphics-chip engine; JSON is enforced while generating
+      const r = await w.createChatCompletion({messages: p.messages, max_tokens: p.maxTokens || 160, temperature: 0, response_format: {type: "json_object"}, chat_template_kwargs: {enable_thinking: false}});
+      cb({token: r?.choices?.[0]?.message?.content || ""}); }};
+    tier = t; store.set("bubble.llm.on", t.id); return t;
+  } finally { store.set("bubble.llm.busy", null); }
   try {
     const M = await import(DIST + "mentria.js"), e = new M.MentriaEngine(DIST + "worker.js");
     // the engine reports two passes (download, then preparing on the graphics chip), each 0-100%: show one bar that only moves forward

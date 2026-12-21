@@ -12,6 +12,8 @@ import * as T from "./talk.js";
 import * as S from "./scope.js";
 import * as TR from "./translit.js";
 import * as UC from "./ucp.js";
+import * as P from "./plan.js";
+import * as IN from "./india.js";
 import * as BR from "./brain.js";
 import * as RT from "./router.js";
 import * as L from "./llm.js";
@@ -88,7 +90,7 @@ async function landedFor(it, c, pin) {
 }
 function trace(r, L, ms) {
   const bits = L.a2a ? ["understood on this device", `handed "${L.sent}" to ${L.by.replace(" (A2A)", "")}'s agent over A2A`, `it chose how to answer`]
-    : [`understood on this device in ${Math.max(1, r.msUnderstand || 0)} ms`, `asked ${L.by}'s agent`];
+    : [`understood by Bubble's intelligence on this device`, `asked ${L.by}'s agent`];
   if (L.stats?.checked) bits.push(`${L.stats.checked} options checked${L.stats.removed ? `, ${L.stats.removed} junk listings removed` : ""}`);
   bits.push(`answer in ${(ms / 1000).toFixed(1)} s`, "nothing stored on Bubble's servers");
   say("How Bubble did this: " + bits.join(" · "), "trace");
@@ -214,7 +216,7 @@ let lock = Promise.resolve(), current = 0, lastQ = "", lastSearch = ""; window._
 const friendly = e => /fetch|network|Load failed|timed? ?out/i.test(e.message) ? "Couldn't reach the company's agent. Check your connection and try again." : "Something went wrong. Try rephrasing, or tap Feedback.";
 async function handle(q, opt = {}) {
   q = q.trim(); if (!q) return;
-  if (!opt.quiet) say("> " + q, "me"); if (TR.hasIndic(q)) q = TR.toRoman(q);   // Hindi, Marathi, Gujarati script read as Roman letters
+  if (!opt.quiet) say(q, "me"); const qOrig = q; if (TR.hasIndic(q)) q = TR.toRoman(q);   // the model reads qOrig as typed; q (English letters) is only for code that matches names
   const prevQ = lastQ; lastQ = q;
   if (/^privacy$/i.test(q)) return openPanel("privacy");
   if (/^(why|about|why bubble|what is (this|bubble))\??$/i.test(q)) return openPanel("why");
@@ -233,16 +235,19 @@ async function handle(q, opt = {}) {
     const n = +(q.replace(pm[1], "").match(/\b(\d{1,2})\b/) || [])[1]; const it = (n && pool.items[n - 1]?.act?.ucp) ? pool.items[n - 1] : ucpItems[0];
     const c = [...out.querySelectorAll(".card")].reverse().find(x => x.textContent.includes(it.text.split(" · ")[0])) || out.lastElementChild; landedFor(it, c, pm[1]); return; }
   if (ucpItems.length && !pm && /\b(deliver\w*|pincode|pin ?code|pin)\b/i.test(q) && /\d{3,}/.test(q)) { say("A pincode has 6 digits, like 400064.", "bot"); return; }
-  const carried = S.carry(q, prevQ, pool.items.length > 0);   // "eggless" after a cake, "from andheri" after a cab, "pg instead" after flats: continue the last request
+  if (!opt.planned) {   // v2.3: the on-device LLM decides every new message; code below runs only what it decided
+    if (!L.ready()) { pending.push(qOrig); say(brainBusy ? "Got it. I'll do this the moment Bubble's intelligence is ready." : "Bubble needs its intelligence first - tap the button above. I'll do this right after.", "dim"); return; }
+    return agentTurn(qOrig, q, prevQ); }
+  const carried = opt.planned ? null : S.carry(q, prevQ, pool.items.length > 0);   // "eggless" after a cake, "from andheri" after a cab, "pg instead" after flats: continue the last request
   if (carried) { q = carried; lastQ = q; say(`Reading that as: "${q}"`, "dim"); }
   const sc = S.classify(q, pool.items.length > 0, pool.items.slice(0, 40).map(i => `${i.text} ${i.price || ""}`).join(" "));   // one place decides what kind of message this is
-  if (["impossible", "outside", "refuse", "upset", "small", "ask", "about"].includes(sc.kind)) { declineSay(q, sc); return; }
+  if (!opt.planned && ["impossible", "outside", "refuse", "upset", "small", "ask", "about"].includes(sc.kind)) { declineSay(q, sc); return; }
   if (sc.kind === "followup") { const fx = S.fixTypos(q); if (fx !== q.toLowerCase()) q = fx; }   // "aany sleeper" -> "any sleeper" before the filters read it
-  if (sc.kind === "decide" || sc.kind === "comfort") { chat(q, sc.kind); return; }
+  if (!opt.planned && (sc.kind === "decide" || sc.kind === "comfort")) { chat(q, sc.kind); return; }
   const mo = pool.items.length && lastSearch ? q.toLowerCase().match(/^(?:only |sirf )?(flights?|bus(?:es)?|trains?)(?: only| wala| wale)?$/) : null;
   if (mo) { const m = mo[1].replace(/s$/, "").replace(/^buse$/, "bus"); return handle(`${lastSearch.replace(/\b(bus|buses|flights?|trains?|jana hai|jaana hai)\b/gi, " ").replace(/\s+/g, " ").trim()} ${m}`, {fresh: true, quiet: true}); }   // "flight only" on mixed results: the same trip, that mode
-  if (sc.kind === "new") opt = {...opt, fresh: true};
-  const two = sc.kind === "new" && !opt.split ? S.splitAsk(q) : null;
+  if (sc.kind === "new" || opt.planned) opt = {...opt, fresh: true};
+  const two = sc.kind === "new" && !opt.split && !opt.planned ? S.splitAsk(q) : null;
   if (two) { const d = say(`Two things there. Doing the first now: "${two[0]}".`, "dim"); handle(two[0], {fresh: true, split: true, quiet: true}).then(() => { const n = say("Then:", "dim"); button(n, two[1], () => handle(two[1], {fresh: true, split: true})); scroll(); }); return; }
   const pick = opt.fresh ? null : pickFromLast(q);
   if (pick?.missing) { say(`Only ${lastItems.length} result${lastItems.length > 1 ? "s are" : " is"} on screen. Say 'book 1'${lastItems.length > 1 ? ` to 'book ${lastItems.length}'` : ""}, or ask afresh.`, "bot"); return; }
@@ -327,6 +332,7 @@ async function think(q) {
 }
 // one offer, sized for this device; the download runs while the user keeps going
 async function offerBrain(after = false) {
+  return;   // v2.3: the intelligence is required and set up at start, never offered later
   if (L.ready() || brainBusy || pref.get("bubble.brain.offered") || BR.device().inApp) return;
   const t = await L.choose(); if (!t) return;
   pref.set("bubble.brain.offered", true);
@@ -349,13 +355,113 @@ function bubbles(t) {
     txt.textContent = prep ? `Preparing Bubble's intelligence on this device · ${Math.round(f * 100)}% · almost there` : `Getting Bubble's intelligence for this device (${t.size}) · ${Math.round(f * 100)}% · keep chatting meanwhile`; };
   set(0); return {set, done: m => { box.classList.add("done"); setTimeout(() => { row.remove(); txt.textContent = m; }, 750); }, fail: m => { row.remove(); txt.textContent = m; }};
 }
+const SITE = "bubble.connectswapnil.workers.dev";
+function blockScreen(why) {
+  const d = say(why === "device" ? `Bubble is an AI agent that thinks on your own device, and this device can't run its intelligence.\nOpen ${SITE} on a recent phone or laptop in Chrome, Safari, Edge or Firefox.` : `Bubble is an AI agent that thinks on your own device, and this browser can't run its intelligence.\nOpen ${SITE} in Chrome, Safari, Edge or Firefox.`, "bot");
+  button(d, "Copy the link", async () => { try { await navigator.clipboard.writeText("https://" + SITE); d.append(el("div", "dim", "Copied. Paste it in Chrome, Safari, Edge or Firefox.")); } catch { d.append(el("div", "dim", `Copy this: https://${SITE}`)); } });
+  inp.disabled = true; inp.placeholder = "Open Bubble in Chrome, Safari, Edge or Firefox";
+}
+const why = t => t.cpu ? `${t.name}, ${t.size}. This browser can't use the device's graphics chip, so Bubble's intelligence runs on the processor and replies may take several seconds. We know, and it gets faster as Bubble improves.`
+  : t.id === "q-4b" ? `Qwen 3.5 4B, ${t.size} - the most capable model Bubble offers. This device can hold it, so follow-ups and loose wording are understood best.`
+  : t.id === "b2-4b" ? `Bonsai 2 4B, ${t.size} - a stronger model this device can hold.` : `Bonsai 2 2B, ${t.size} - the model that runs smoothly on this phone.`;
+function demo() {   // while it downloads: a real job Bubble did, replayed
+  const lines = ["> kal pune se goa bus", "Understood: bus · Pune → Goa · tomorrow", "Asked AbhiBus's agent · 24 buses", "> sasta wala, window seat", "Picked: VRL Travels AC sleeper, seat L5 · ₹850", "Review: goes only to AbhiBus → Confirm → seat held, pay on AbhiBus"];
+  const box = el("div", "demo"); box.append(el("div", "dim", "While it downloads - a real booking Bubble did:")); out.appendChild(box);
+  lines.forEach((l, i) => setTimeout(() => { box.append(el("div", l.startsWith(">") ? "line me" : "line dim", l)); scroll(); }, 1200 + i * 1800));
+}
+async function requireBrain() {
+  if (new URLSearchParams(location.search).get("llm") === "test") return;   // tests plug in their own engine
+  const d = BR.device();
+  if (/MSIE|Trident/.test(navigator.userAgent || "")) { blockScreen("browser"); return; }   // in-app browsers (WhatsApp...) are judged by what they can run, below
+  const was = L.wasOn(), all = [...L.TIERS, ...L.CPU_TIERS], t = (was && all.find(x => x.id === was)) || await L.choose();
+  if (!t) { blockScreen(d.inApp ? "browser" : "device"); return; }
+  if (was) { startBrain(t, true).then(() => L.ready() && runPending()); return; }
+  const dev = d.mobile ? "phone" : "device", box = say(`Bubble is an AI agent that thinks on this ${dev}. First it needs its intelligence - a one-time download, kept on this ${dev}, never sent anywhere.\nPicked for this ${dev}: ${why(t)}\nYou can type your first request now; Bubble does it the moment it's ready. Best on Wi-Fi.`, "bot");
+  button(box, `Get Bubble's intelligence (${t.size})`, () => { box.querySelector("button")?.remove(); demo(); startBrain(t).then(() => L.ready() && runPending()); });
+}
 async function startBrain(t, quiet = false) {
   brainBusy = true; const ui = quiet ? null : bubbles(t);
-  try { brainPromise = L.load(t, (f, prep) => ui?.set(f, prep)); await brainPromise; ui?.done("Ready. Bubble now understands follow-ups in your own words, right on this device."); }
-  catch (e) { ui?.fail(/Quota|space|storage/i.test(String(e?.message)) ? "This browser won't save it (private mode or full storage). Bubble still works." : "The download stopped. Bubble still works. Try again on Wi-Fi."); }
+  try { brainPromise = L.load(t, (f, prep) => ui?.set(f, prep)); await brainPromise; ui?.done("Ready. Bubble's intelligence is on this device."); }
+  catch (e) { ui?.fail(/Quota|space|storage/i.test(String(e?.message)) ? "This browser won't save it (private mode or full storage). Bubble needs it to work - try a normal window, or free some space." : "The download stopped. Bubble needs it to work - try again, on Wi-Fi if you can."); const r = say("", "dim"); button(r, "Try again", () => { r.remove(); startBrain(t).then(() => L.ready() && runPending()); }); }
   finally { brainBusy = false; }
 }
 
+// ---- v2.3: one turn of the agent. LLM call 1 understands, finder retrieves, LLM call 2 picks the agent, the executors act,
+// LLM call 4 sums up. The harness (plan.js check*) keeps only what the user said; guardrails refuse tricks, money moves and impossible trips.
+let pending = [], askPending = "";   // askPending: Bubble just asked for a missing detail; the next message answers it
+const poolText = () => pool.items.slice(0, 40).map(i => `${i.text} ${i.price || ""}`).join(" ");
+function critic(u, rom, hasPool) {   // a second look: when the model's reading disagrees with plain signs in the message, it is asked once more
+  if (!u) return null; const g = S.classify(rom, hasPool, poolText()), pl = IN.findPlaces(rom).places;
+  if (["ask", "chat"].includes(u.kind) && hasPool && ["followup", "decide", "comfort"].includes(g.kind)) return "The results on screen are what the user means: this is a followup about them.";
+  if (u.kind === "ask" && g.need?.strong && u.need !== g.need.need) return `Check the job type: this looks like ${g.need.need}, not ${u.need}.`;
+  if (u.kind === "new" && hasPool && g.kind === "followup") return "The message names nothing new; it is about the results on screen (followup), unless it clearly asks for a new job.";
+  if (u.kind === "followup" && g.kind === "new" && (g.need?.strong || pl.length)) return "The message names a new product, dish or place: it is a new job (new).";
+  if (["chat", "ask"].includes(u.kind) && g.need?.strong && (pl.length || g.need.item)) return "The message asks for a job with enough detail: kind is new.";
+  if (u.kind === "new" && u.need !== g.need?.need && g.need?.strong && ["shopping", "food", "bus", "train", "flight", "rent"].includes(g.need.need)) return `Check the job type: this looks like ${g.need.need}, not ${u.need}.`;
+  const num = rom.replace(/,/g, "").match(/\b(?:under|below|within|upto|up to|budget|max|less than|ke andar|tak)\s*(?:rs\.?|₹)?\s*(\d{3,7})/i);
+  if (u.kind === "new" && num && !u.budget) return `The user gave a budget: ${num[1]} rupees. Put it in budget.`;
+  if (u.kind === "new" && g.need?.item && u.item && g.need.item.split(" ").length > u.item.split(" ").length && u.need === "shopping") return `Keep the user's full product words in item: "${g.need.item}".`;
+  if (["bus", "train", "flight"].includes(u.need) && ["new", "ask"].includes(u.kind) && (!u.from || !u.to) && pl.length >= 2) return `The message names two places (${pl.map(x => x.name).join(", ")}): fill from and to in the order the user meant.`;
+  return null;
+}
+const BUILTIN = {bus: ["abhibus", "paytm"], train: ["yaanmitra"], flight: ["paytm", "kiwi"], food: ["indiarestros", "zomato"], cake: ["indiarestros"], shopping: ["cheapest", "shop"], rent: ["squareyards"]};
+async function agentTurn(qo, rom, prevQ) {
+  const g = S.classify(rom, pool.items.length > 0);   // guardrails only: these never reach a company or the model's judgment
+  if (g.kind === "impossible" || g.kind === "refuse") { declineSay(qo, g); return; }
+  const two = S.splitAsk(rom);   // two jobs in one message: the model takes them one at a time
+  if (two) { say(`Two things there. Doing the first now: "${two[0]}".`, "dim"); await agentTurn(two[0], two[0], prevQ); const n = say("Then:", "dim"); button(n, two[1], () => handle(two[1])); return; }
+  window.__busy++; try { return await agentInner(qo, rom, prevQ); } finally { window.__busy--; }
+}
+async function agentInner(qo, rom, prevQ) {
+  const hasPool = pool.items.length > 0, st = say("Thinking on this device", "dim think"), t0 = performance.now();
+  const ctx = {onScreen: hasPool ? `${pool.title || "results"}: ` + pool.items.slice(0, 4).map((x, i) => `${i + 1}. ${String(x.text).slice(0, 70)} ${x.price || ""}`).join("; ") : "", lastAsk: askPending, places: IN.findPlaces(rom).places.map(x => x.name), days: (rom.toLowerCase().match(/\b(day after tomorrow|parso|kal|aaj|tomorrow|today|tonight|this weekend|next week)\b/) || [""])[0].replace(/^kal$/, "kal (tomorrow)").replace(/^aaj$/, "aaj (today)").replace(/^parso$/, "parso (day after tomorrow)")}; askPending = "";
+  let u = null;
+  try { u = P.check1(await L.propose(P.SYS1, P.user1(qo, ctx), P.PRE1, 45000), qo, {hasPool});
+    const hint = critic(u, rom, hasPool);
+    if (hint) { const u2 = P.check1(await L.propose(P.SYS1, P.user1(qo, ctx) + "\nCheck: " + hint, P.PRE1, 45000), qo, {hasPool}); if (u2) u = u2; } }
+  catch (e) { st.remove(); say(/slow/.test(e.message) ? "Bubble's intelligence took too long on this device. Try again in a moment." : "Bubble's intelligence couldn't read that. Try saying it another way.", "bot"); return; }
+  st.remove();
+  if (!u) { say("I couldn't follow that. Say it like \"bus pune to goa tomorrow\" or \"biryani in indore\".", "bot"); return; }
+  const ms = Math.round(performance.now() - t0);
+  if (u.kind === "chat" || u.kind === "refuse") { say(u.say || (u.kind === "refuse" ? "Bubble can't help with that." : "Hi. What do you need?"), "bot"); if (u.kind === "chat" && /news|weather|traffic|score|joke/i.test(rom)) tellButton(qo); return; }
+  if (u.kind === "ask") { say(u.say || "Tell me a bit more - where, or from where to where?", "bot"); askPending = qo; return; }
+  if (u.kind === "new" && !hasPool && u.need === "other" && !u.item && !u.place && !u.from) { say("There are no results on screen yet. Tell me what you need, like \"bus pune to goa tomorrow\".", "bot"); return; }
+  if (u.kind === "decide") { if (hasPool) chat(rom, "decide"); else say("There are no results on screen yet. Search first, then say \"you decide\".", "bot"); return; }
+  if (u.kind === "followup") { if (await think(rom)) return; const rf = R.parse(rom); if (rf) { showRefined(rom, rf); return; } const pick = pickFromLast(rom); if (pick && pick.it.act?.url) { const d = say(`This one: ${pick.it.text} ${pick.it.price || ""}`, "bot"); d.appendChild(el("br")); d.appendChild(link(pick.it.act.label, pick.it.act.url)); return; } chat(rom); return; }
+  // a new job
+  const can = P.canonical(u), bits = [u.need !== "other" && u.need, u.item, u.from && u.to ? `${u.from} → ${u.to}` : u.from || u.to, u.place, u.date, u.budget && "under ₹" + u.budget.toLocaleString("en-IN")].filter(Boolean);
+  say(`Understood: ${bits.join(" · ") || u.search} (${(ms / 1000).toFixed(1)} s on this device)`, "dim");
+  const cands = (BUILTIN[u.need] || []).map(id => AG.AGENTS.find(a => a.id === id)).filter(a => a && AG.usable(a)).map(a => ({id: a.id, name: a.name, does: a.does.join(", ") + (a.login ? " (after you sign in)" : ""), builtin: true}));
+  let found = []; try { await FD.load(); let qvec = null; if (ears && slowEars < 2) try { qvec = (await within(ears.createEmbedding({input: FD.QUERY_PREFIX + (u.search || can)}), 4000)).data[0].embedding; } catch { slowEars++; }
+    found = FD.suggest(`${u.search} ${can}`, {qvec, limit: 4}); } catch {}
+  const bh = new Set(AG.AGENTS.map(a => { try { return new URL(a.url).host; } catch { return ""; } }));
+  for (const x of found) { let hh = ""; try { hh = new URL(x.u).host; } catch {} const b = AG.AGENTS.find(a => a.url && hh && new URL(a.url).host === hh && AG.usable(a));
+    if (b && BUILTIN[u.need]?.includes(b.id)) continue;   // the same company Bubble already drives fully: offer it once, as the built-in
+    if (b && !cands.some(c => c.id === b.id) && b.does.some(d => d.startsWith(u.need))) { cands.push({id: b.id, name: b.name, does: b.does.join(", "), builtin: true}); continue; }
+    if (!bh.has(hh)) cands.push({id: "f" + cands.length, name: nice(x.n) || host(x.u), does: x.d, x}); }
+  let pick = cands[0]?.builtin && cands.length === 1 ? cands[0].id : null;
+  if (cands.length && !pick) try { pick = P.check2(await L.propose(P.SYS2, P.user2(u, cands), P.PRE2, 30000), cands); } catch {}
+  if (!cands.length || pick === "none" || !pick) {
+    if (cands.length && !pick) pick = cands[0].id;   // the model gave no valid answer: the first candidate, which the user still confirms
+    else { say("Bubble can't do that yet. None of the companies' agents it can reach does this today.", "bot"); tellButton(qo); return; } }
+  const c = cands.find(x => x.id === pick);
+  if (c.builtin) { await handle(can || rom, {fresh: true, planned: u, quiet: true}); return sumUp(qo); }
+  say(`Asking ${c.name}'s agent…`, "dim"); return tryAgentLLM(c.x, qo, u);
+}
+async function sumUp(qo) {   // LLM call 4: one line about the results, rejected if it states a number that isn't in them
+  if (!pool.items.length || !L.ready()) return;
+  try { const s = P.check4(await L.propose(P.SYS4, P.user4(qo, pool.items), P.PRE4, 30000), pool.items); if (s) say(s, "bot"); } catch {}
+}
+async function tryAgentLLM(x, qo, u) {
+  const who = {name: host(x.u).split(".")[0].replace(/^\w/, ch => ch.toUpperCase()), host: new URL(x.u).host}, ag = FD.agentFor(x);
+  try { await ag.open(); } catch (e) { say(`${host(x.u)}'s agent didn't answer just now.`, "bot"); return; }
+  const tools = FD.rankTools(ag.list || [], qo).filter(t => B.startable(t)).slice(0, 8);
+  if (!tools.length) { say(`${host(x.u)}'s agent only offers tools that move money or erase things. Bubble never runs those.`, "bot"); return; }
+  let ch = null; try { ch = P.check3(await L.propose(P.SYS3, P.user3(qo, u, tools), P.PRE3, 30000), tools, qo); } catch {}
+  const head = el("div", "fform"); out.appendChild(head); head.append(el("div", "tname", `${who.name}: ${(ch?.tool || tools[0]).name.replace(/_/g, " ")}`));
+  await stepForm(ag, who, ch?.tool || tools[0], {q: qo, form: {need: u.need, item: u.item, place: u.place}}, head, {pre: ch?.args || {}});
+}
+async function runPending() { const q = pending.shift(); if (q) { await handle(q, {quiet: true}); runPending(); } }
 // ---- conversation about the last answer: the router (on this device) picks what is being asked; code works out every fact
 async function routeQ(q) {
   try { await RT.load(!!ears); } catch { return null; }
@@ -649,8 +755,8 @@ $("#tell").onclick = () => { location.href = `mailto:connectswapnil@gmail.com?su
 async function boot() {
   $("#ver").textContent = C.VERSION.replace("bubble ", "v");
   const intro = el("div");
-  intro.append(el("div", "hero", "Your personal agent. Ask for what you need - Bubble asks the companies' own agents and brings back live answers."),
-               el("div", "live", "Live today: flights, trains and buses, product prices, restaurant dishes, flats to rent or buy, and new projects with their RERA check. For anything else, Bubble finds an open Indian agent that can answer. Runs on your device - nothing stored on a server. Try one:"));
+  intro.append(el("div", "line bot", "Hi, I'm Bubble - an AI agent that thinks on your own device. Tell me what you need, in any language. I ask the companies' own agents and get it done with you."),
+               el("div", "live", "Today: buses booked up to payment, trains, flights, product prices with delivered totals, restaurant dishes and homes on rent. Nothing you say leaves this device until you confirm. Try one:"));
   out.appendChild(intro);
   const jc = store.getItem("bubble.justConnected"); if (jc) { store.setItem("bubble.justConnected", ""); say(`${jc} connected.`, "bot");
     const again = store.getItem("bubble.afterConnect"); store.setItem("bubble.afterConnect", ""); if (again) setTimeout(() => handle(again), 300); }   // carry on with what they asked before signing in
@@ -666,7 +772,7 @@ async function boot() {
   await Promise.race([checkAgents(), new Promise(r => setTimeout(r, 4000))]);
   chips(intro);
   if (pref.get("bubble.ears")) loadEars(true).catch(() => {});
-  if (L.wasOn()) { const t = L.TIERS.find(x => x.id === L.wasOn()); if (t) startBrain(t, true); }   // already on this device: load it quietly
+  await requireBrain();   // v2.3: no intelligence, no Bubble
   RT.load(!!pref.get("bubble.ears")).catch(() => {});
   setTimeout(async () => {   // the 1.3 GB reply model is retired: if one is saved here, say so once and let the user remove it
     const old = (await storedModels()).find(m => m.name === "Old reply model"); if (!old || pref.get("bubble.oldkept")) return;

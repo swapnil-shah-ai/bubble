@@ -54,13 +54,39 @@
   .flow { font-family: ui-monospace, Menlo, monospace; font-size: 12px; color: #bdbdbd; background: #0b0b0b; border: 1px solid #1f1f1f; border-radius: 8px; padding: 10px; white-space: pre; overflow-x: auto; }
   table.map { border-collapse: collapse; width: 100%; font-size: 13px; } table.map td { border-bottom: 1px solid #1a1a1a; padding: 6px 4px; vertical-align: top; }
   .ok { color: #7ee787; } .wait { color: #ffd479; } .no { color: #ff9b94; }
+
+  /* v2.3 chat look */
+  html, body { background: #0a0b0f; }
+  #top { align-items: center; border-bottom: 1px solid #1b1d24; background: rgba(10,11,15,.92); backdrop-filter: blur(10px); }
+  #top b { display: flex; align-items: center; gap: 8px; } #top b::before { content: ""; width: 22px; height: 22px; border-radius: 50%; background: radial-gradient(circle at 32% 30%, #d7f3ff 0, #6cc7ff 35%, #2f6bff 75%); box-shadow: 0 0 12px rgba(80,160,255,.45); }
+  #out { padding: 14px 12px 18px; }
+  .line { margin: 6px 0; }
+  .me { font-family: inherit; color: #fff; background: linear-gradient(135deg, #3b82f6, #2563eb); margin: 10px 0 10px auto; max-width: 82%; width: fit-content; padding: 9px 14px; border-radius: 18px 18px 4px 18px; box-shadow: 0 2px 10px rgba(37,99,235,.25); }
+  .bot { background: #171a21; border: 1px solid #232733; color: #eef1f6; max-width: 88%; width: fit-content; padding: 10px 14px; border-radius: 18px 18px 18px 4px; }
+  .err { background: #2a1416; border: 1px solid #4a2326; max-width: 88%; width: fit-content; padding: 10px 14px; border-radius: 18px 18px 18px 4px; }
+  .dim { color: #8b93a3; font-size: 12.5px; padding: 0 4px; }
+  .trace { border-left: 0; padding: 0 4px; color: #5f6675; font-size: 11.5px; }
+  .card, .fform { background: #12151b; border: 1px solid #232733; border-radius: 14px; }
+  .chip { background: #12151b; border-color: #2a2f3c; border-radius: 999px; }
+  .chip:hover { border-color: #3b82f6; }
+  button, a.btn { background: #1d2230; border-color: #2f3646; border-radius: 999px; }
+  button:hover, a.btn:hover { border-color: #3b82f6; }
+  form#f { margin: 6px 10px 6px; padding: 6px 6px 6px 16px; border: 1px solid #2a2f3c; border-radius: 999px; background: #12151b; align-items: center; }
+  form#f:focus-within { border-color: #3b82f6; box-shadow: 0 0 0 3px rgba(59,130,246,.18); }
+  #in { background: transparent; }
+  #go { width: 38px; height: 38px; padding: 0; border-radius: 50%; border: 0; background: linear-gradient(135deg, #3b82f6, #2563eb); color: #fff; font-size: 18px; line-height: 38px; text-align: center; margin: 0; }
+  #foot { justify-content: center; }
+  .think::after { content: ""; display: inline-block; width: 18px; text-align: left; animation: dots 1.2s steps(4) infinite; }
+  @keyframes dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
+  .demo { background: #0f1218; border: 1px dashed #2a2f3c; border-radius: 14px; padding: 10px 12px; margin: 8px 0; }
+  .demo .me { font-size: 14px; padding: 6px 12px; }
 </style>
 </head>
 <body>
 <div id="wrap">
   <div id="top"><b>Bubble</b><span class="by">an experiment by <a href="https://www.linkedin.com/in/connectswapnil" target="_blank" rel="noopener">Swapnil Shah</a></span><a id="ver" href="https://github.com/swapnil-shah-ai/bubble/blob/main/CHANGELOG.md" target="_blank" rel="noopener" title="What changed in each version"></a></div>
   <div id="out"></div>
-  <form id="f"><span style="color:#7ee787;font-family:ui-monospace,Menlo,monospace">&gt;</span><input id="in" autocomplete="off" autocapitalize="off" enterkeyhint="send" placeholder="What do you need? English or Hinglish"><button id="go" type="submit">Go</button></form>
+  <form id="f"><input id="in" autocomplete="off" autocapitalize="off" enterkeyhint="send" placeholder="Message Bubble - any language"><button id="go" type="submit" aria-label="Send">↑</button></form>
   <div id="foot"><a data-p="why">Why Bubble</a><a data-p="privacy">Privacy</a><a data-p="memory">Memory</a><a href="/thesis.pdf" target="_blank" rel="noopener">My thesis</a><a id="tell">Feedback</a></div>
 </div>
 <div id="panel"><div class="in"><button class="close" id="pclose">Close</button><div id="pbody"></div></div></div>
