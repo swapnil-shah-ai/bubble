@@ -1,6 +1,6 @@
 # Bubble : a personal agent that lives on your device
 
-**Read the full thesis as a PDF : [Bubble thesis.pdf](Bubble%20thesis.pdf)** (26 pages, updated 21 Dec 2026) · **What changed in each version : [CHANGELOG.md](CHANGELOG.md)**
+**Read the full thesis as a PDF : [Bubble thesis.pdf](Bubble%20thesis.pdf)** (26 pages, updated 21 Dec 2026, v2.3.3) · **What changed in each version : [CHANGELOG.md](CHANGELOG.md)**
 
 Swapnil Shah · December 2026 · Live at [bubble.connectswapnil.workers.dev](https://bubble.connectswapnil.workers.dev)
 
@@ -41,19 +41,19 @@ With these, a **vertical agent** is a company's agent for its own service (Paytm
 From v2.3 the on-device LLM reads every message first. Code never decides what you meant; it is the harness around the LLM.
 
 1. **Guard (code).** Tricks to change Bubble, hacking, paying bills or moving money, and impossible trips (a train to Pakistan) are refused before anything else runs.
-2. **Understand (LLM, call 1).** The LLM reads your message as you typed it, in any script or language, with what is on screen and what Bubble last asked. It decides the kind of message (a new job, a question about the results, "you decide", a missing detail, chat or a refusal) and the details: the job, places, date, budget, and a short search phrase.
-3. **Check (harness).** Only values you actually said are kept. If the LLM’s reading contradicts plain signs in the message (two places named but one missing, results on screen but read as a new job), it is asked once more with that note. The final reading is the LLM’s.
-4. **Find (finder.js).** Bubble’s list of open agents is searched with the LLM’s search phrase. This retrieves candidates; it decides nothing.
-5. **Choose (LLM, call 2).** The LLM picks the company agent that serves the job, or says none does, which becomes an honest “not yet”.
+2. **Understand (LLM, call 1).** The LLM reads your message as you typed it, in any script or language, together with what is on screen, what Bubble last asked, and your previous request (as words and as fields). It decides the kind of message (a new job, a question about the results, "you decide", a missing detail, chat or a refusal) and the details: the job, places, date, budget, and a short search phrase. A short add-on is read against the previous request by the LLM: “eggless” after a birthday cake is an eggless birthday cake; “pg instead” after 1 BHK flats is PGs in the same area.
+3. **Check (harness).** Only values you actually said, in this message or the previous request, are kept. The LLM is asked once more, with a note, when its reading contradicts plain signs in the message: two places named but one missing, results on screen but read as a new job, a job type that clashes, or words you said that its reading leaves out. The final reading is the LLM’s.
+4. **Find (finder.js).** Bubble’s list of open agents is searched with the LLM’s search phrase, by meaning if the optional 0.3 GB search model is on the device, else by words. This retrieves candidates; it decides nothing.
+5. **Choose (LLM, call 2).** Where Bubble has a company agent for the job the LLM named (buses, trains, flights, food, shopping, homes), that agent is used without a second call. Otherwise the LLM picks among the open agents found, or says none does the job, which becomes an honest “not yet”.
 6. **Act.** For an open agent the LLM picks its tool and fills it (call 3). The agent is called over MCP or A2A. Anything that sends your details needs your Confirm; anything that pays, deletes or signs in never runs.
 7. **Reply (LLM, call 4).** One short line about the results; it is dropped if it states a number that is not in them.
-8. **Next message.** It goes back to step 2 with the results as context. A filter or a pick is carried out on the device with no new request.
+8. **Next message.** It goes back to step 2 with the results and the previous request as context. When the LLM reads it as about the results, a second LLM call turns it into one action (filter, pick, compare, answer, ask the company) and the harness carries it out on the device with no new request. Two direct commands skip the LLM: a pincode for a store’s delivered price, and connect or disconnect an app.
 
 ## The on-device model, explained simply
 
 ***From v2.3 an on-device LLM is mandatory: no intelligence, no Bubble.*** Only with an LLM deciding every step is Bubble an agent; without it, it would be an automation website. On the first visit Bubble says which model it picked for that device and why, downloads it once with one tap and keeps it in the browser. Nothing you type leaves the device to be understood.
 
-A second, much smaller model (0.3 GB) turns sentences into meaning numbers. It is used only to search Bubble’s list of agents and to read follow-ups; it never decides what you want. Until v2.2 this meaning model and code understood requests and the LLM was optional. That broke the thesis and was reversed in v2.3.
+A second, much smaller model (0.3 GB) turns sentences into meaning numbers. It is an optional download used only to search Bubble’s list of agents by meaning; it never decides what you want. Until v2.2 this meaning model and code understood requests and the LLM was optional. That broke the thesis and was reversed in v2.3.
 
 The meaning model used for search was chosen by testing three on the same unseen messages, including a final set of 22 Hinglish messages nobody tuned on :
 
@@ -149,7 +149,7 @@ The final exam is the honest number : 92 percent on messages nobody looked at wh
 | Understanding one message | about 0.26 s | about 0.15 s |
 | Full answer from a vertical agent | 1.3 to 4 s | 1.3 to 4 s |
 
-On iPhone a 1.1 GB chat model crashed the browser and a 0.4 GB one needed about 0.9 GB of extra memory at peak, which is why understanding moved to the 0.3 GB meaning model.
+On iPhone a 1.1 GB chat model crashed the browser and a 0.4 GB one needed about 0.9 GB of extra memory at peak, which is why understanding moved to the 0.3 GB meaning model in 1.x. From 2.3 the LLM understands every message again, using models picked by what each device can hold (Bonsai 2B at 520 MB on the iPhone 15 Plus), and the meaning model only helps search the agent list.
 
 **How it is kept honest.** Every release is tested on the live site in the iPhone, Android and desktop browser engines before it is announced. An automated check runs every live example each morning and raises an alert if a vertical agent stops answering.
 
@@ -164,9 +164,9 @@ Bubble is a set of small parts with one job each, so that each can be tested and
 | File | What it does |
 | --- | --- |
 | `index.html` | The single page : header, chat, input box and the Why Bubble, Privacy and Memory panels |
-| `app.js` | The screen : example buttons that are shown only if their agent answers, result cards, "book 2" style picks, the optional download |
+| `app.js` | The screen and the turn: the required model download, each turn’s LLM calls (understand, choose, act, reply), result cards, "show more", "book 2" style picks and the booking forms |
 | `core.js` | The order of the blocks : guard, understand, refine, route, act, remember, reply |
-| `intent.js` | Understanding : combines the meaning model's choice with code that reads places, dates and follow-ups |
+| `intent.js` | Older understanding by the meaning model and code (1.x to 2.2); in 2.3 kept only for parts the agents’ executors reuse (places, dates). plan.js now holds the LLM’s instructions and the harness checks; llm.js loads the model; scope.js holds the guardrails; translit.js lets the harness check Indian scripts; ucp.js gets a store’s delivered price. |
 | `classify.js` | Compares a message's 768 numbers with the example sentences and picks the closest kind of request |
 | `need_vectors.json`, `needs_examples.json` | The 223 example sentences across 20 kinds of request with their numbers |
 | `india.js` | Code knowledge of India : 50 plus cities, about 150 neighbourhoods, brands, Hinglish words, typo fixing |
@@ -223,7 +223,7 @@ Each lesson below cost at least one failed version. The middle column is what ac
 
 | Lesson | What happened | What Bubble does now |
 | --- | --- | --- |
-| Understanding does not need a chat model | A 1.1 GB chat model crashed iPhone Safari. A 0.4 GB one fit but rarely picked the right tool | A 0.3 GB meaning model picks the kind of request; code does the rest |
+| Understanding does not need a chat model | A 1.1 GB chat model crashed iPhone Safari. A 0.4 GB one fit but rarely picked the right tool | In 1.x a 0.3 GB meaning model picked the kind of request and code did the rest. Reversed in 2.3: without an LLM deciding, Bubble is an automation website, not an agent. The LLM now decides; code checks. |
 | Exact things belong in code | "kal", "parso", "under 2000" and "Borivali means Mumbai" must never be guessed | Dates, amounts, places and money refusals are rules with tests |
 | Rules must be cautious too | Typo fixing turned "best" into "pest" and "station" into "ration" | A word is corrected only when it is long, starts with the same letter and is not a real word already |
 | One brain on every device | To stop iPhone crashes, agent calls were switched off on iPhone without asking. That removed the whole point of the product | One path for every device, designed for the weakest phone first |
@@ -313,7 +313,7 @@ These are the ways the thesis fails, stated plainly so that readers can argue wi
 | The big companies keep their agents closed for good | Swiggy, Cleartrip and their peers approve only large partners | Build demand on the open agents and bring that demand to the leaders as the reason to open |
 | Phone makers build the horizontal agent into the operating system | Apple or Google give their own assistant privileged access to apps that outside agents never get | Stay on open protocols that work on any device and offer phone makers without their own agent a licence |
 | Browser-driving agents become reliable enough that protocols stop mattering | Cloud agents finish most tasks without breaking | Compete on cost and trust, which browser driving cannot match by design |
-| A small meaning model hits its ceiling | Requests that need reasoning ("plan a weekend under 20,000 for two") fail | Add an on-device chat model for those requests as phones get stronger, keeping the meaning model for the rest |
+| A small meaning model hits its ceiling | Requests that need reasoning ("plan a weekend under 20,000 for two") fail | Done in 2.3: the on-device LLM reads every message. What remains is speed (10 to 15 s a new request on an iPhone) and the small phone model’s mistakes, which the harness catches only in part. |
 | Open vertical agents are small and may disappear | An open agent stops answering or changes its tools | A daily check catches it the same morning and the agent list is one line per agent |
 | Commission bends the results | Users or vertical agents see ranking follow payment | The neutrality rule : disclosed rates, one rate per category, the user's order always |
 | No money for distribution | Usage stays at testers and readers of this document | Licensing to phone makers, operators and banks who already own distribution |
@@ -340,6 +340,7 @@ Each version below was tested on the live site before release. The code for ever
 | 2.1 beta | 21 Dec 2026 | From the first outside testers and a harsh test of 3,271 messages: honest refusals with a button to tell Swapnil, new requests start fresh over old results, “you decide” and “most comfortable”, budgets, Hindi, Marathi and Gujarati script, two jobs in one message, 60 more airports, and train cards readable on phones. |
 | 2.2 beta | 21 Dec 2026 | Shopping goes to the store’s own pay page with the real delivered price: only the item and your pincode go to the store’s checkout (Universal Commerce Protocol), which returns item, shipping, tax, import duty and total. |
 | 2.3 beta | 21 Dec 2026 | The on-device LLM is mandatory and reads every message first; code is only the harness. Model by device capability, including the processor where the graphics chip can’t be used (WhatsApp’s browser). New chat look. Honest answers when an agent has no route. |
+| 2.3.1 to 2.3.3 | 21 Dec 2026 | From the first real-iPhone test of 2.3: “Show 6 more” under long lists; international stores only on a tap; every message reaches the LLM with the previous request, so add-ons like “eggless”, “pg instead” and “the whole truth only” are understood by the model, not glued by code; the harness re-asks when the reading drops words the user said; delivered price to a pincode works again after the audit. Still about 10 to 15 s a new request on an iPhone. |
 
 ## Sources
 

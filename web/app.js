@@ -243,6 +243,7 @@ async function handle(q, opt = {}) {
     const n = +(q.replace(pm[1], "").match(/\b(\d{1,2})\b/) || [])[1]; const it = (n && pool.items[n - 1]?.act?.ucp) ? pool.items[n - 1] : ucpItems[0];
     const c = [...out.querySelectorAll(".card")].reverse().find(x => x.textContent.includes(it.text.split(" · ")[0])) || out.lastElementChild; landedFor(it, c, pm[1]); return; }
   if (ucpItems.length && !pm && /\b(deliver\w*|pincode|pin ?code|pin)\b/i.test(q) && /\d{3,}/.test(q)) { say("A pincode has 6 digits, like 400064.", "bot"); return; }
+  if (pm && !ucpItems.length && pool.items.length && /\b(final price|deliver\w*|pincode|pin code|landed)\b/i.test(q)) { say("The delivered price to a pincode works for stores that share their checkout with Bubble. Tap \"Also check international stores\" under the results to see those; the Indian store listings open on the store, which shows delivery there.", "bot"); return; }
   if (!opt.planned) {   // v2.3: the on-device LLM decides every new message; code below runs only what it decided
     if (!L.ready()) { pending.push(qOrig); say(brainBusy ? "Got it. I'll do this the moment Bubble's intelligence is ready." : "Bubble needs its intelligence first - tap the button above. I'll do this right after.", "dim"); return; }
     return agentTurn(qOrig, q, prevQ); }
