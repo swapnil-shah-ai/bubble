@@ -9,6 +9,7 @@ import * as FD from "./finder.js";
 import * as B from "./bridge.js";
 import * as R from "./refine.js";
 import * as T from "./talk.js";
+import * as S from "./scope.js";
 import * as BR from "./brain.js";
 import * as RT from "./router.js";
 import * as L from "./llm.js";
@@ -59,7 +60,8 @@ function card(it) {
   const parts = String(it.text).split(" · "), c = el("div", "card"), main = el("div", "main"), side = el("div", "side");
   const name = el("div", "name"); if (it.veg) name.appendChild(el("span", "veg")); name.appendChild(document.createTextNode(parts[0]));
   main.append(name); if (parts.length > 1) main.append(el("div", "sub", parts.slice(1).join(" · ")));
-  if (it.price) side.append(el("span", "price", it.price));
+  if (it.price && String(it.price).length > 14) main.append(el("div", "sub", it.price));   // long status lists (train classes) read across, not one word per line
+  else if (it.price) side.append(el("span", "price", it.price));
   if (it.act?.book) button(side, "Book table", () => bookTable(it.act.book, q0));
   else if (it.act?.url) side.append(link(it.act.label, it.act.url));
   c.append(main, side); return c;
@@ -202,7 +204,11 @@ async function handle(q, opt = {}) {
     return; }
   if (/^(disconnect|logout|log out)\b/i.test(q)) { AG.AGENTS.forEach(AG.disconnect); say("Disconnected every app. Bubble holds no app access on this device.", "bot"); return; }
   if (await speakToStep(q)) return;
-  const pick = pickFromLast(q);
+  const sc = S.classify(q, pool.items.length > 0);   // one place decides what kind of message this is
+  if (sc.kind === "impossible" || sc.kind === "outside") { declineSay(q, sc); return; }
+  if (sc.kind === "decide" || sc.kind === "comfort") { chat(q, sc.kind); return; }
+  if (sc.kind === "new") opt = {...opt, fresh: true};
+  const pick = opt.fresh ? null : pickFromLast(q);
   if (pick?.missing) { say(`Only ${lastItems.length} result${lastItems.length > 1 ? "s are" : " is"} on screen. Say 'book 1'${lastItems.length > 1 ? ` to 'book ${lastItems.length}'` : ""}, or ask afresh.`, "bot"); return; }
   if (pick && pick.it.act?.book) { bookTable(pick.it.act.book, prevQ || q); return; }
   if (pick) {
@@ -210,7 +216,7 @@ async function handle(q, opt = {}) {
     if (it.act?.url) d.appendChild(el("br")), d.appendChild(link(it.act.label, it.act.url));
     return;
   }
-  const rf = pool.items.length ? R.parse(q) : null;
+  const rf = pool.items.length && !opt.fresh ? R.parse(q) : null;
   if (rf) { showRefined(q, rf); return; }
   if (pool.items.length && !opt.fresh) {
     const r = await routeQ(q);
@@ -240,7 +246,7 @@ async function handle(q, opt = {}) {
     const unclear0 = /couldn't tell|didn't get/i.test(r.text || "");
     if (unclear0 && !shown && pool.items.length && L.ready() && !opt.fresh && await think(q)) return;   // e.g. "same for sunday": the intelligence rebuilds the full request
     const unclear = unclear0, canOffer = r.kind !== "refused" && r.kind !== "help" && !/^(memory|forget|remember)/i.test(q);
-    if (!shown && !(unclear && canOffer)) { say(r.text || "", r.kind === "refused" ? "err" : "bot"); if (r.links?.length) linkButtons(r.links); }
+    if (!shown && !(unclear && canOffer)) { say(r.text || "", r.kind === "refused" ? "err" : "bot"); if (r.links?.length) linkButtons(r.links); } if (/can't do that yet|doesn't let outside agents|no live results/i.test(r.text || "")) tellButton(q);
     const offered = canOffer ? await offerAgents(q, r.form || {}, r.kind === "links" && !["finance", "status"].includes(r.form?.need) && !FD.WANTS_ACT.test(q)) : false;
     if (!offered && unclear && canOffer && !shown) say(r.text || "", "bot");
     if (!offered && (r.kind === "help" || unclear)) chips(out);
@@ -318,6 +324,14 @@ async function routeQ(q) {
   let v = null;
   if (ears && slowEars < 2) try { v = (await within(ears.createEmbedding({input: RT.prefix() + q}), 4000)).data[0].embedding; } catch { slowEars++; }
   return RT.route(q, v);
+}
+function declineSay(q, sc) {
+  say(S.decline(sc), "bot");
+  if (sc.kind !== "impossible") tellButton(q);
+  scroll();
+}
+function tellButton(q) {
+  const d = say("", "dim"); d.appendChild(link("Tell Swapnil you need this", S.tellLink(q)));
 }
 function clarify(q, r) {
   const d = say("Did you mean:", "dim");

@@ -71,6 +71,27 @@ export function answer(q, items, shown = 6, kind = null) {
   if (is("fastest", /\b(fastest|quickest|jaldi|shortest)\b/.test(t)) && fast) return {kind: "fastest", text: `Fastest: ${desc(fast.it, fast.i)}.`, facts: {...facts, fastest: desc(fast.it, fast.i)}};
   if (is("earliest", /\b(earliest|first one to leave|subah sabse pehle)\b/.test(t))) { const e = L.map((it, i) => ({it, i, h: depOf(it)})).filter(x => x.h != null).sort((a, b) => a.h - b.h)[0]; if (e) return {kind: "earliest", text: `Earliest: ${desc(e.it, e.i)}.`, facts: {...facts, earliest: desc(e.it, e.i)}}; }
   if (is("cheapest", /\b(cheapest|sasta|sabse sasta|lowest|cheap)\b/.test(t)) && cheap) return {kind: "cheapest", text: `Cheapest: ${desc(cheap.it, cheap.i)}.`, facts: {...facts, cheapest: desc(cheap.it, cheap.i)}};
+  if (is("comfort", /\b(comfort|comfortable|comfy|luxury|luxurious|premium|aaram|aram|relaxed|spacious|best class|highest class)\b/.test(t))) {
+    const RANK = ["1A", "EC", "2A", "3A", "CC", "3E", "SL", "2S"], cls = it => RANK.find(c => new RegExp("\\b" + c + "\\b").test(String(it.text)));
+    const withC = L.map((it, i) => ({it, i, r: RANK.indexOf(cls(it) || "")})).filter(x => x.r >= 0);
+    if (withC.length) { const top = Math.min(...withC.map(x => x.r)), best = withC.filter(x => x.r === top), av = best.find(x => new RegExp(RANK[top] + "[^;]*\\b(AVL|CNF|available)", "i").test(x.it.text)) || best[0];
+      return {kind: "comfort", text: `Most comfortable: ${desc(av.it, av.i)}, in ${RANK[top]}${{"1A": " (first class AC, private cabin)", "EC": " (executive chair car)", "2A": " (two-tier AC, curtains and more space)", "3A": " (three-tier AC)"}[RANK[top]] || ""}.`, facts}; }
+    const soft = L.map((it, i) => ({it, i})).filter(x => /sleeper|non.?stop|business|premium|volvo|ac\b/i.test(x.it.text));
+    if (soft.length) return {kind: "comfort", text: `Most comfortable: ${desc(soft[0].it, soft[0].i)}.`, facts};
+    return {kind: "comfort", text: "These results don't say enough about comfort to pick one. Fewer stops usually means an easier trip.", facts};
+  }
+  if (kind === "decide" || is("decide", /^(you (decide|choose|pick)|decide for me|choose for me|pick for me|what would you (pick|take)|which (one )?should i (take|book|pick))/.test(t))) {
+    const pool = L.map((it, i) => ({it, i, p: num(it.price), d: durOf(it)})).filter(x => x.p != null);
+    if (!pool.length) return {kind: "decide", text: `I'd take 1: ${desc(L[0], 0)}. It's the top result and nothing here tells the others apart.`, facts};
+    const pm = Math.min(...pool.map(x => x.p)), dm = Math.min(...pool.filter(x => x.d).map(x => x.d)) || 0;
+    const sc = x => x.p / pm + (dm && x.d ? x.d / dm : 1) + (/\bWL\b|sold out|not available/i.test(x.it.text) && !/\bAVL\b|\bCNF\b/.test(x.it.text) ? 2 : 0) + (/\b2S\b|general|unreserved/i.test(x.it.text) ? 1.2 : 0);
+    const pick = pool.reduce((a, b) => sc(b) < sc(a) ? b : a), why = [];
+    if (cheap && pick.i !== cheap.i) { const more = `₹${(pick.p - cheap.p).toLocaleString("en-IN")} more than the cheapest`, cd = durOf(cheap.it), gain = cd && pick.d ? cd - pick.d : 0;
+      why.push(/\b2S\b/.test(cheap.it.text) && !/\b2S\b/.test(pick.it.text) ? `${more}, but a proper berth or seat instead of second sitting` : gain >= 30 ? `${more}, but ${gain >= 60 ? Math.floor(gain / 60) + "h " : ""}${gain % 60 ? gain % 60 + "m" : ""} faster`.replace(/ $/, "") : /\bWL\b/.test(cheap.it.text) && /\bAVL\b|\bCNF\b/.test(pick.it.text) ? `${more}, but seats are available` : `${more}, with better timing`); }
+    else if (cheap && pick.i === cheap.i) why.push(fast && fast.i === pick.i ? "it's both the cheapest and the fastest" : "it's the cheapest without a much longer trip");
+    const seat = (String(pick.it.text).match(/\b(?:1A|2A|3A|3E|SL|CC|EC|2S)\b[^·]*$/) || [])[0];
+    return {kind: "decide", text: `I'd take ${desc(pick.it, pick.i)}.\nWhy: ${why[0] || "the best balance of price and time here"}.${seat ? `\nSeats: ${seat.trim()}.` : ""}`, facts};
+  }
   if (is("best", /\b(best|better|recommend|suggest|good|accha|achha|acha|sahi|which one|kaunsa|konsa|kaun sa)\b/.test(t))) {
     const lines = []; if (cheap) lines.push(`Cheapest: ${desc(cheap.it, cheap.i)}`); if (fast && (!cheap || fast.i !== cheap.i)) lines.push(`Fastest: ${desc(fast.it, fast.i)}`);
     const ns = priced.filter(x => /non.?stop/i.test(x.it.text)).sort((a, b) => a.p - b.p)[0]; if (ns && cheap && ns.i !== cheap.i && (!fast || ns.i !== fast.i)) lines.push(`Cheapest non-stop: ${desc(ns.it, ns.i)}`);

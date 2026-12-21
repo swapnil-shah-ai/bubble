@@ -7,7 +7,7 @@ import * as R from "./route.js";
 import {A2A, fetchCard} from "./a2a.js";
 import * as F from "./flows.js";
 import * as A2F from "./a2aflows.js";
-export const VERSION = "bubble 2.0 beta";
+export const VERSION = "bubble 2.1 beta";
 
 // A2A agents Bubble knows, by need. Empty for India today (none published); adding one = one line.
 export const A2A_AGENTS = {};
@@ -32,7 +32,8 @@ function refineShopping(q, prev) {
   const prevPrice = (prev.q.match(PRICE) || [""])[0];
   return `buy ${item} ${price || prevPrice}`.replace(/\s+/g, " ").trim();
 }
-export async function handle(q0, {model, embed, memory, relay, approve = async () => false, log = () => {}, today = new Date(), onQuick = () => {}, agents = true} = {}) {
+const cap = x => String(x || "").replace(/\b\w/g, c => c.toUpperCase());
+export async function handle(q0, {model, embed, memory, relay, approve = async () => false, log = () => {}, today = new Date(), onQuick = () => {}, agents = true, dishTried = false} = {}) {
   const q = (q0 || "").trim(), out = {q, steps: []};
   // 1. Guard: things code must decide, never a model
   if (!q || GIBBERISH(q)) return reply(out, "ask", `I didn't get that. ${EXAMPLES}`);
@@ -61,7 +62,10 @@ export async function handle(q0, {model, embed, memory, relay, approve = async (
     if (/^(hi|hello|hey|hii+|namaste|thanks|thank you|ok|okay)\b/i.test(q)) return reply(out, "help", `Hi! ${EXAMPLES}`);
     const pl = IN.findPlaces(q).places;
     if (pl.length >= 2) return reply(out, "ask", `${pl[0].name} to ${pl[1].name} - by bus, train, cab or flight? Reply with one word.`);
-    return reply(out, "ask", `I couldn't tell what you need. ${EXAMPLES}`);
+    // "best X in <place>", "X near <place>": a thing in a real place is a local search, even when Bubble has never heard of X
+    if (pl.length === 1 && !out.localTried) { const item = q.replace(new RegExp(pl[0].name, "i"), " ").replace(/\b(best|good|top|famous|nice|great|tasty|where|can|i|get|find|buy|want|to|the|a|an|in|near|at|around|me|some|any|please|kahan|milega|mile)\b/gi, " ").replace(/\s+/g, " ").trim();
+      if (item && item.split(" ").length <= 3) return handle(`${item} near ${pl[0].name}`, {model, embed, memory, relay, approve, log, today, onQuick, agents}).then(r => ({...r, localTried: true})); }
+    return reply(out, "ask", `Bubble can't do that yet. It works by asking companies' own agents, and none of the ones it can reach answers this. It can find flights, trains and buses, product prices, restaurant dishes and homes.`);
   }
   // 2b. Outside India: be straight about coverage instead of offering Indian apps
   const where = [form.place, form.from, form.to].filter(Boolean).map(p => String(p).toLowerCase().split(",")[0].trim());
@@ -85,10 +89,14 @@ export async function handle(q0, {model, embed, memory, relay, approve = async (
   if (agents !== false && F.handles(form) && !named) {
     try {
       const live = await F.run(form, fq, {memory, log});
+      if (live?.needsConnect?.length && !live.items?.length && form.need === "food" && form.item && !dishTried) {   // show the dishes first; ordering through the signed-in agent is offered under them
+        const pl = IN.findPlaces(q).places[0]; if (pl) { const r = await handle(`${form.item} near ${pl.name}`, {model, embed, memory, relay, approve, log, today, onQuick, agents, dishTried: true}); if (r.live?.items?.length) return r; } }
       if (live && (live.items?.length || live.ask || live.needsConnect?.length)) { out.live = live; out.kind = live.items?.length ? "live" : live.needsConnect?.length ? "connect" : "ask"; if (out.kind !== "connect") return out;
         out.connect = live.needsConnect.map(a => ({id: a.id, name: a.name}));
         out.text = `${live.needsConnect[0].name}'s own agent can do this here once you connect.\nIt stays between you and ${live.needsConnect[0].name}.\nOr open the app with your search filled in.`; }
-    } catch (e) { log("agent error: " + e.message); out.agentError = e.message; }
+    } catch (e) { log("agent error: " + e.message); out.agentError = e.message;
+      if (/no (flights?|buses|trains?|results?) (found|available)/i.test(e.message)) { const nm = F.NEAR?.[String(form.to || "").toLowerCase()] || F.NEAR?.[String(form.from || "").toLowerCase()];
+        out.text = `No ${form.need}s found ${cap(form.from)} to ${cap(form.to)} for that date.\nTry another date, like "on 28 dec".${nm ? `\nThe nearest airport to ${cap(form.to)} is ${nm}.` : ""}\nOr check an app below.`; out.kind = "links"; } }
   }
   onQuick(out);
   // 4. Act: A2A agents first (they do the whole task), then MCP agents (Bubble drives their tools)

@@ -68,7 +68,7 @@ export function findPlaces(q) {
 const S = s => encodeURIComponent(s);
 const G = (app, extra = "") => ({name: app, url: p => `https://www.google.com/search?q=${S(`${app} ${p.q}${p.near ? " " + p.near : ""} ${extra}`.trim())}`});
 export const NEEDS = {
-  food: {words: "food table tables reservation reserve dine lunch dinner breakfast nashta nasta khana khaana bhook hungry biryani pizza burger momos dosa idli thali paneer chicken mutton noodles chinese pav bhaji vada pav shawarma rolls kebab dessert ice cream icecream chai coffee restaurant restaurants cafe dhaba order eat tiffin indian chaat sandwich sushi",
+  food: {words: "food table tables reservation reserve dine lunch dinner breakfast nashta nasta khana khaana bhook hungry biryani pizza burger momos dosa idli thali paneer chicken mutton noodles chinese pav bhaji vada pav shawarma rolls kebab dessert ice cream icecream chai coffee restaurant restaurants cafe dhaba order eat tiffin indian chaat sandwich sushi cheesecake brownie brownies waffle waffles donut donuts doughnut cupcake tiramisu gelato kulfi falafel pasta salad steak tacos dimsum dimsums ramen bao croissant bagel smoothie shake shakes milkshake juice lassi kulcha paratha poha upma misal dabeli bhel panipuri golgappa samosa kachori jalebi rasgulla gulab jamun mithai sweets halwa barbeque bbq seafood fish prawns thai mexican italian continental dal makhani butter naan frankie wrap wraps fries",
     say: "food", apps: [
       {name: "Swiggy", url: p => `https://www.swiggy.com/search?query=${S(p.q)}`},
       {name: "Zomato", url: p => `https://www.zomato.com/${p.citySlug || "mumbai"}/delivery?q=${S(p.q)}`},
@@ -139,7 +139,7 @@ function lev(a, b) { if (Math.abs(a.length - b.length) > 2) return 9; const d = 
   for (let j = 1; j <= b.length; j++) d[0][j] = j;
   for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i-1][j] + 1, d[i][j-1] + 1, d[i-1][j-1] + (a[i-1] === b[j-1] ? 0 : 1));
   return d[a.length][b.length]; }
-const KEEP = new Set("andar ander andr under upar neeche niche bahar wala wali wale liye chahiye chaiye karna karo milega milegi kitna kitne sasta saste".split(" "));   // Hinglish connecting words: never "fix" them into items (andar is not anda)
+const KEEP = new Set("andar ander andr under upar neeche niche bahar wala wali wale liye chahiye chaiye karna karo milega milegi kitna kitne sasta saste".split(" ").concat("india pakistan nepal bhutan bangladesh china lanka dubai usa america london europe singapore thailand".split(" ")));   // Hinglish connecting words: never "fix" them into items (andar is not anda)
 export function fixWord(w) {
   if (WORD2NEED[w] || w.length < 4 || KEEP.has(w)) return w;
   let best = null, bd = 9;
@@ -148,7 +148,10 @@ export function fixWord(w) {
 }
 
 // What does the person need? Returns {need, item} where item is the thing to search ("biryani", "birthday cake")
+const UNITS = /^(inch|inches|in|gb|tb|mb|mah|w|watt|hp|kg|g|l|ltr|litre|ml|cc|mp|hz|k|tk|mm|cm|m)$/;
+const FOODW = () => new Set(NEEDS.food.words.split(" "));
 export function findNeed(q) {
+  q = String(q).replace(/\b(?:but|by|and)?\s*not\s+(?:too\s+|very\s+|so\s+)?(?:pricy|pricey|expensive|costly|mehenga)\b/gi, " budget ");   // "not pricy" is a wish for value, not part of the product
   const toks = (q.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []).map(fixWord);
   const places = new Set(Object.keys(LOCALITIES).concat(...Object.values(CITY_ALIASES)).flatMap(x => x.split(" ")));
   let need = null, hitWord = null;
@@ -188,7 +191,7 @@ export function findNeed(q) {
     if (/^(near|paas|opposite|behind|beside|nearby)$/.test(t)) { inNear = true; return; }
     if (inNear) { if (WORD2NEED[t] && !generic.has(t) && WORD2NEED[t] === need) inNear = false; else { if (!STOP.has(t)) landmark.push(t); return; } }
     if (STOP.has(t) || KEEP.has(t) || places.has(t) || generic.has(t) || META.has(t) || APPN.has(t)) return;
-    if (/^\d+$/.test(t)) { if (out.length && i > 0 && !STOP.has(toks[i - 1]) && !places.has(toks[i - 1])) out.push(t); return; }   // "iphone 16", "dolo 650"
+    if (/^\d+$/.test(t)) { if ((out.length && i > 0 && !STOP.has(toks[i - 1]) && !places.has(toks[i - 1])) || UNITS.test(toks[i + 1] || "")) out.push(t); return; }   // "iphone 16", "dolo 650", "27 inch"
     if (t === "birthday" && need !== "cake") return;
     out.push(HI[t] || t);
   });
@@ -198,6 +201,7 @@ export function findNeed(q) {
   const named = toks.find(t => APPN.has(t));
   const TRAVEL = new Set(["bus", "train", "flight", "cab"]);
   if (TRAVEL.has(need)) item = out.filter(w => !WORD2NEED[w] || !["bus","train","flight","cab"].includes(WORD2NEED[w]) || /sleeper|volvo|tatkal|ac/.test(w)).join(" ");
+  if (need === "shopping" && toks.some(t => places.has(t)) && item.trim().split(/\s+/).some(w => FOODW().has(w))) need = "food";   // "buy cheesecake in ahmedabad" is food in a place, not a product
   return {need, strong: !!phraseHit || !!statusHit || (buyHit && !brandHit) || (!!(strongWord || brandHit) && (WORD2NEED[strongWord] === need || !!brandHit)), item: item.trim(), fixed: toks.join(" "), named, landmark: landmark.filter(w => !places.has(w)).join(" ")};
 }
 

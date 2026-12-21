@@ -112,7 +112,7 @@ export class MCP {
   static parse(t) { if (/^data:/m.test(t) && !/^\s*\{/.test(t)) t = t.split("\n").filter(l => l.startsWith("data:")).map(l => l.slice(5)).pop(); return JSON.parse(t); }
   async init() {
     if (this.pv) return;
-    const r = await this.post({jsonrpc: "2.0", id: 1, method: "initialize", params: {protocolVersion: "2025-06-18", capabilities: {}, clientInfo: {name: "Bubble", title: "Bubble personal AI agent", version: "2.0-beta", websiteUrl: "https://bubble.connectswapnil.workers.dev"}}});
+    const r = await this.post({jsonrpc: "2.0", id: 1, method: "initialize", params: {protocolVersion: "2025-06-18", capabilities: {}, clientInfo: {name: "Bubble", title: "Bubble personal AI agent", version: "2.1-beta", websiteUrl: "https://bubble.connectswapnil.workers.dev"}}});
     if (r.status !== 200) throw new Error(`refused (${r.status})`);
     const t = await r.text(); let j = {}; try { j = MCP.parse(t); } catch {}
     const sup = j.error?.data?.supported; if (Array.isArray(sup) && sup.some(v => v >= "2026")) { this.pv = sup.filter(v => v >= "2026").sort().pop(); return; }   // agent speaks the newer protocol

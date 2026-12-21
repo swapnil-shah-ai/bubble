@@ -5,7 +5,8 @@ import * as FD from "./finder.js";
 import { Agent, forNeed, connected } from "./agents.js";
 import * as IN from "./india.js";
 
-const IATA = {mumbai: "BOM", delhi: "DEL", bengaluru: "BLR", hyderabad: "HYD", chennai: "MAA", kolkata: "CCU", pune: "PNQ", ahmedabad: "AMD",
+export const NEAR = {haliyal: "Hubli", dharwad: "Hubli", siliguri: "Bagdogra", darjeeling: "Bagdogra", gangtok: "Pakyong", manali: "Kullu", shirdi: "Shirdi", mussoorie: "Dehradun", rishikesh: "Dehradun", haridwar: "Dehradun", nainital: "Pantnagar", ooty: "Coimbatore", munnar: "Kochi", alleppey: "Kochi", coorg: "Mangalore", hampi: "Vidyanagar", gokarna: "Goa", karwar: "Goa", noida: "Delhi", gurugram: "Delhi", thane: "Mumbai", ajmer: "Kishangarh"};
+const IATA = {hubli: "HBX", hubballi: "HBX", dharwad: "HBX", haliyal: "HBX", belgaum: "IXG", belagavi: "IXG", mysore: "MYQ", mysuru: "MYQ", kalaburagi: "GBI", gulbarga: "GBI", shivamogga: "RQY", shimoga: "RQY", tirupati: "TIR", vijayawada: "VGA", rajahmundry: "RJA", aurangabad: "IXU", shirdi: "SAG", nashik: "ISK", kolhapur: "KLH", gwalior: "GWL", jabalpur: "JLR", khajuraho: "HJR", agra: "AGR", prayagraj: "IXD", allahabad: "IXD", gorakhpur: "GOP", kanpur: "KNU", darbhanga: "DBR", gaya: "GAY", bagdogra: "IXB", siliguri: "IXB", darjeeling: "IXB", gangtok: "PYG", imphal: "IMF", agartala: "IXA", shillong: "SHL", dibrugarh: "DIB", jorhat: "JRH", silchar: "IXS", aizawl: "AJL", dimapur: "DMU", jammu: "IXJ", dharamshala: "DHM", kullu: "KUU", manali: "KUU", shimla: "SLV", bhuj: "BHJ", jamnagar: "JGA", bhavnagar: "BHU", porbandar: "PBD", diu: "DIU", calicut: "CCJ", kozhikode: "CCJ", kannur: "CNN", tuticorin: "TCR", thoothukudi: "TCR", trichy: "TRZ", tiruchirappalli: "TRZ", salem: "SXV", pondicherry: "PNY", puducherry: "PNY", jharsuguda: "JRG", durgapur: "RDP", ajmer: "KQH", kishangarh: "KQH", bikaner: "BKB", jaisalmer: "JSA", mumbai_navi: "NMI", ayodhya: "AYJ", deoghar: "DGH", bareilly: "BEK", hisar: "HSS", pantnagar: "PGH", nainital: "PGH", mussoorie: "DED", rishikesh: "DED", haridwar: "DED", ooty: "CJB", munnar: "COK", alleppey: "COK", coorg: "IXE", hampi: "VDY", gokarna: "GOI", karwar: "GOI", mumbai: "BOM", delhi: "DEL", bengaluru: "BLR", hyderabad: "HYD", chennai: "MAA", kolkata: "CCU", pune: "PNQ", ahmedabad: "AMD",
   goa: "GOI", jaipur: "JAI", lucknow: "LKO", kochi: "COK", cochin: "COK", kolkata: "CCU", chandigarh: "IXC", indore: "IDR", nagpur: "NAG",
   patna: "PAT", bhubaneswar: "BBI", guwahati: "GAU", srinagar: "SXR", varanasi: "VNS", amritsar: "ATQ", coimbatore: "CJB", trivandrum: "TRV",
   thiruvananthapuram: "TRV", visakhapatnam: "VTZ", vizag: "VTZ", udaipur: "UDR", surat: "STV", vadodara: "BDQ", bhopal: "BHO", raipur: "RPR",
@@ -67,7 +68,7 @@ async function travel(need, f, q, log, opts = {}) {
         act: {label: "Book", url: x.bookingUrl}}); if (items.length >= 40) break; }
     const fastest = list.reduce((b, x) => !b || x.durationMinutes < b.durationMinutes ? x : b, null);
     const _st = {checked: list.length};
-    return {stats: _st, by: a.name, title: `Flights ${city(from)} → ${city(to)}, ${nice(date)} - cheapest first (live from ${a.name})${f.from ? "" : opts.homeNote || ""}`, items,
+    return {stats: _st, by: a.name, title: `Flights ${city(from)} → ${city(to)}, ${nice(date)} - cheapest first (live from ${a.name})${[from, to].map(x => NEAR[key(cityOf(x))] ? ` · ${city(x)} has no airport, so this uses ${NEAR[key(cityOf(x))]}` : "").join("")}${f.from ? "" : opts.homeNote || ""}`, items,
       note: fastest ? `Fastest: ${fastest.airline} ${fastest.flightNumber}, ${fastest.duration}, ${rupee(fastest.price)}. Tap Book to finish seat and payment on ${a.name}.` : ""};
   }
   if (need === "bus") {
@@ -108,6 +109,8 @@ export async function generic(need, q, form = {}, log = () => {}) {
       ucpFilters(t, args, q);
       let raw = await ag.m.call(t.name, args);
       if (!FD.shapeAll(raw).length && /"error"\s*:|went wrong|try again|^ERROR:/i.test(raw)) { await new Promise(r => setTimeout(r, 1500)); raw = await ag.m.call(t.name, args); }   // one retry for a passing failure
+      const cur = args.catalog?.context?.currency;   // only stores that price in the person's own currency: a US$ store isn't an option for someone in India
+      if (cur) try { const j = JSON.parse(raw); if (Array.isArray(j.products)) { j.products = j.products.filter(p => ((p.price_range?.min || p.variants?.[0]?.price || p.price || {}).currency || cur) === cur); raw = JSON.stringify(j); } } catch {}
       if (/^ERROR:/.test(raw) || !FD.shapeAll(raw).length) { log(`${g.name}: nothing`); continue; }
       return {ag, who: {name: g.name, host: new URL(g.url).host}, tool: t, raw, args};
     } catch (e) { log(`${g.name}: ${e.message}`); }
@@ -254,7 +257,7 @@ async function tables(f, q, opts) {
 async function shop(f, q, opts) {
   const ag = agent(byId("cheapest")); (opts.log || (() => {}))("checking prices…"); await ag.open();
   const want = (f.item || q).replace(/\b(buy|kharidna|kharid|price|sasta|cheapest|best|online)\b/gi, "").trim();
-  const max = (q.match(/(?:under|below|upto|up to|ke andar|tak)\s*₹?\s*(\d+)\s*(k|000)?/i) || []);
+  const max = (q.replace(/,(?=\d{3})/g, "").match(/(?:under|below|upto|up to|within|max|maximum|budget(?: of)?|less than|ke andar|tak|rs\.?|₹)\s*₹?\s*(\d+)\s*(k|000)?\b/i) || []);
   const args = {query: want, per_page: 20, sort: "relevance", ...(max[1] ? {max_price: +max[1] * (max[2] ? 1000 : 1)} : {})};
   const words = want.toLowerCase().split(/\s+/).filter(w => w.length > 1), acc = /\b(case|cover|back panel|charger|cable|tempered|screen guard|guard|protector|skin|adapter|stand|holder|lens|sticker|ring|glass|film|pouch|strap|mount|vinyl|wrap)\b/i;
   let r = await ag.call("search_products", args), over = "";
