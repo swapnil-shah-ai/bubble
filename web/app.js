@@ -10,6 +10,7 @@ import * as B from "./bridge.js";
 import * as R from "./refine.js";
 import * as T from "./talk.js";
 import * as S from "./scope.js";
+import * as TR from "./translit.js";
 import * as BR from "./brain.js";
 import * as RT from "./router.js";
 import * as L from "./llm.js";
@@ -118,8 +119,9 @@ function showLive(r, ms) {
   if (r.form?.need === "flight" && !(L.items || []).length) alsoGeneric("flight-world", r, "Flights from Kiwi.com. Book opens that exact itinerary on Kiwi.com.");
 }
 async function alsoGeneric(need, r, note) {
-  try { const g = await F.generic(need, lastQ, {item: r.form?.item, from: r.form?.from, to: r.form?.to}); if (!g) return;
-    say(note, "dim"); showStep(g.ag, g.who, g.raw, {q: lastQ, form: r.form, args: g.args}, g.tool, null); } catch {}
+  const my = current, q0 = lastQ;   // a slow store must never land under a newer request
+  try { const g = await F.generic(need, q0, {item: r.form?.item, from: r.form?.from, to: r.form?.to}); if (!g || my !== current) return;
+    say(note, "dim"); showStep(g.ag, g.who, g.raw, {q: q0, form: r.form, args: g.args}, g.tool, null); } catch {}
 }
 let lastKind = "";
 const ORD = {first: 1, pehla: 1, pehli: 1, "1st": 1, second: 2, dusra: 2, dusri: 2, "2nd": 2, third: 3, teesra: 3, "3rd": 3, last: -1, cheapest: "c", sasta: "c", sabse: "c"};
@@ -167,7 +169,7 @@ function readyLists(fs, ready = []) {
   return fs;
 }
 // Answer the agent's step in words: pick a shown option, or fill the open form. Code first; the on-device intelligence for free-form details.
-let active = {form: null, items: null, next: null};
+let active = {form: null, items: null, next: null}, pendingWords = "";   // details said before the step that needs them
 async function speakToStep(q) {
   if (SP.looksNew(q)) return false;
   if (active.form && active.form.box.isConnected) {
@@ -177,21 +179,24 @@ async function speakToStep(q) {
       try { const pr = SP.llmPrompt(leaf, q); const got = SP.checkLLM(leaf, H.parse(await L.propose(pr.system, pr.user, pr.prefix, 20000)), q);
         for (const [k, x] of Object.entries(got)) if (Array.isArray(x) || v[k] == null) v[k] = x; } catch {}   // people from the intelligence; lists, codes and contacts from code
     }
-    if (Object.keys(v).length) { active.form.redo(v); return true; }
+    if (Object.keys(v).length) { active.form.redo(v); say("Filled in what you said. Check the form above.", "dim"); return true; }
   }
   for (const n of (active.next || []).filter(n => FD.kind(n.t) !== "money")) {   // no form open yet: the next step whose fields match what was said
     const v = SP.fillFromWords(n.fs, q); if (Object.keys(v).length) { active.next = null; n.open(v); return true; } }
   if (active.items?.length) { const i = SP.pickIndex(active.items, q); if (i >= 0) { const it = active.items[i]; say(`Picked: ${it.text.split(" · ")[0]}`, "dim"); active.items = null; it.go(); return true; } }
+  if ((active.next?.length || active.form) && /\b[A-Z][a-z]+\b.*\b\d{1,2}\b|\b\d{10}\b|@\w+\./.test(q)) {   // passenger or contact details, early: keep them for the step that asks
+    pendingWords = (pendingWords + " " + q).trim(); say("Got it. I'll fill that in when the booking asks for it.", "dim"); return true; }
   return false;
 }
 // The one note shown whenever a company needs the person to sign in (same words for every company).
 const connectNote = n => `Connect ${n} so its own agent can do this for you here.\nYou sign in on ${n}'s page, not in Bubble.\nIt stays between you and ${n}.\nBubble opens no session and stores nothing.\nSay "disconnect" any time.`;
 // ---- conversation: one request at a time; newest wins
-let lock = Promise.resolve(), current = 0, lastQ = ""; window.__busy = 0;
+let lock = Promise.resolve(), current = 0, lastQ = "", lastSearch = ""; window.__busy = 0;
 const friendly = e => /fetch|network|Load failed|timed? ?out/i.test(e.message) ? "Couldn't reach the company's agent. Check your connection and try again." : "Something went wrong. Try rephrasing, or tap Feedback.";
 async function handle(q, opt = {}) {
   q = q.trim(); if (!q) return;
-  say("> " + q, "me"); const prevQ = lastQ; lastQ = q;
+  if (!opt.quiet) say("> " + q, "me"); if (TR.hasIndic(q)) q = TR.toRoman(q);   // Hindi, Marathi, Gujarati script read as Roman letters
+  const prevQ = lastQ; lastQ = q;
   if (/^privacy$/i.test(q)) return openPanel("privacy");
   if (/^(why|about|why bubble|what is (this|bubble))\??$/i.test(q)) return openPanel("why");
   if (/^(help|what can you do|kya kar sakte( ho)?)\??$/i.test(q)) { say("Ask for something you'd otherwise open an app for. Bubble asks the companies' own agents and shows live answers here. Live today:", "bot"); chips(out); return; }
@@ -204,10 +209,17 @@ async function handle(q, opt = {}) {
     return; }
   if (/^(disconnect|logout|log out)\b/i.test(q)) { AG.AGENTS.forEach(AG.disconnect); say("Disconnected every app. Bubble holds no app access on this device.", "bot"); return; }
   if (await speakToStep(q)) return;
-  const sc = S.classify(q, pool.items.length > 0);   // one place decides what kind of message this is
-  if (sc.kind === "impossible" || sc.kind === "outside") { declineSay(q, sc); return; }
+  const carried = S.carry(q, prevQ, pool.items.length > 0);   // "eggless" after a cake, "from andheri" after a cab, "pg instead" after flats: continue the last request
+  if (carried) { q = carried; lastQ = q; say(`Reading that as: "${q}"`, "dim"); }
+  const sc = S.classify(q, pool.items.length > 0, pool.items.slice(0, 40).map(i => `${i.text} ${i.price || ""}`).join(" "));   // one place decides what kind of message this is
+  if (["impossible", "outside", "refuse", "upset", "small", "ask", "about"].includes(sc.kind)) { declineSay(q, sc); return; }
+  if (sc.kind === "followup") { const fx = S.fixTypos(q); if (fx !== q.toLowerCase()) q = fx; }   // "aany sleeper" -> "any sleeper" before the filters read it
   if (sc.kind === "decide" || sc.kind === "comfort") { chat(q, sc.kind); return; }
+  const mo = pool.items.length && lastSearch ? q.toLowerCase().match(/^(?:only |sirf )?(flights?|bus(?:es)?|trains?)(?: only| wala| wale)?$/) : null;
+  if (mo) { const m = mo[1].replace(/s$/, "").replace(/^buse$/, "bus"); return handle(`${lastSearch.replace(/\b(bus|buses|flights?|trains?|jana hai|jaana hai)\b/gi, " ").replace(/\s+/g, " ").trim()} ${m}`, {fresh: true, quiet: true}); }   // "flight only" on mixed results: the same trip, that mode
   if (sc.kind === "new") opt = {...opt, fresh: true};
+  const two = sc.kind === "new" && !opt.split ? S.splitAsk(q) : null;
+  if (two) { const d = say(`Two things there. Doing the first now: "${two[0]}".`, "dim"); handle(two[0], {fresh: true, split: true, quiet: true}).then(() => { const n = say("Then:", "dim"); button(n, two[1], () => handle(two[1], {fresh: true, split: true})); scroll(); }); return; }
   const pick = opt.fresh ? null : pickFromLast(q);
   if (pick?.missing) { say(`Only ${lastItems.length} result${lastItems.length > 1 ? "s are" : " is"} on screen. Say 'book 1'${lastItems.length > 1 ? ` to 'book ${lastItems.length}'` : ""}, or ask afresh.`, "bot"); return; }
   if (pick && pick.it.act?.book) { bookTable(pick.it.act.book, prevQ || q); return; }
@@ -228,10 +240,12 @@ async function handle(q, opt = {}) {
     if (r && !r.sure && !T.isChat(q, true)) { clarify(q, r); if (!L.ready()) offerBrain(); return; }
     if (!(r && r.sure && r.kind === "new") && T.isChat(q, true)) { chat(q); return; }
   } else if (!opt.fresh && T.isChat(q, false)) { chat(q); return; }
+  if (sc.kind === "followup" && pool.items.length && !opt.fresh) { chat(q); return; }   // about the results on screen: never a blind new search
   const my = ++current; window.__busy++;
   const prev = lock; let release; lock = new Promise(r => release = r); await Promise.race([prev, new Promise(r => setTimeout(r, 15000))]);
   const status = say("Understanding…", "dim"), t0 = performance.now(); let shown = false;
   try {
+    lastSearch = q;
     const r = await C.handle(q, {embed: ears ? embed : null, model: null, memory, relay: CFG.relay, approve: askApproval,
       log: m => { status.textContent = /asking|checking/i.test(m) ? m.replace(/^asking (.+)…$/, "Asking $1's agent…").replace(/^checking prices…$/, "Checking prices across stores…") : status.textContent; },
       onQuick: o => { if (my !== current) return; status.remove(); say(o.text, "bot"); linkButtons(o.links); shown = true; }});
@@ -251,7 +265,7 @@ async function handle(q, opt = {}) {
     if (!offered && unclear && canOffer && !shown) say(r.text || "", "bot");
     if (!offered && (r.kind === "help" || unclear)) chips(out);
     if (unclear) offerBrain();
-  } catch (e) { status.remove(); say(friendly(e), "err"); }
+  } catch (e) { console.log("handle error", e && e.stack); status.remove(); say(friendly(e), "err"); }
   finally { window.__busy--; release(); }
 }
 
@@ -326,8 +340,8 @@ async function routeQ(q) {
   return RT.route(q, v);
 }
 function declineSay(q, sc) {
-  say(S.decline(sc), "bot");
-  if (sc.kind !== "impossible") tellButton(q);
+  say(S.reply(sc), "bot");
+  if (sc.kind === "outside" || sc.kind === "upset") tellButton(q);
   scroll();
 }
 function tellButton(q) {
@@ -417,6 +431,7 @@ async function stepForm(ag, who, t, ctx, after, opt = {}) {
     const args = Object.fromEntries(Object.entries(pre).filter(([, v]) => v != null && v !== "")); return finishLookup(ag, who, t, ctx, args, w); }
   const fields = el("div"); box.append(fields); drawFields(fields, main, pre);
   active = {form: {box, fs, act, redo: values => { const {args} = collect(box, fs); box.remove(); return stepForm(ag, who, t, ctx, after, {...opt, pre: {...args, ...values}, form: true, said: values}); }}, items: null};
+  if (pendingWords && fs.some(f => PERSONAL.test(f.k) || f.sub?.some(x => PERSONAL.test(x.k)))) { const w0 = pendingWords; pendingWords = ""; const leaf = []; fs.forEach(f => leaf.push(f)); const v = SP.fillFromWords(leaf, w0); if (Object.keys(v).length) setTimeout(() => active.form?.redo(v), 0); }
   if (extra.length) { const more = el("details", "more"); more.append(el("summary", "", "More options")); const mx = el("div"); more.append(mx); drawFields(mx, extra, pre); fields.append(more); }
   const personal = fs.some(f => PERSONAL.test(f.k) || f.sub?.some(s => PERSONAL.test(s.k)));
   let cb; if (personal) { const keep = el("label", "keep"); cb = el("input"); cb.type = "checkbox"; cb.checked = !!contact.get().name; keep.append(cb, document.createTextNode(" Remember my name, phone and email on this device only")); box.append(keep); }

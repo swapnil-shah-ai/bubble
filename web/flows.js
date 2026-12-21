@@ -14,7 +14,7 @@ const IATA = {hubli: "HBX", hubballi: "HBX", dharwad: "HBX", haliyal: "HBX", bel
   noida: "DEL", gurugram: "DEL", "navi mumbai": "BOM", thane: "BOM", dubai: "DXB", singapore: "SIN", bangkok: "BKK", london: "LHR", "abu dhabi": "AUH", doha: "DOH", muscat: "MCT", riyadh: "RUH", jeddah: "JED",
   kathmandu: "KTM", colombo: "CMB", dhaka: "DAC", "kuala lumpur": "KUL", "hong kong": "HKG", tokyo: "NRT", sydney: "SYD", melbourne: "MEL", paris: "CDG",
   frankfurt: "FRA", amsterdam: "AMS", "new york": "JFK", newark: "EWR", "san francisco": "SFO", chicago: "ORD", toronto: "YYZ", bali: "DPS", phuket: "HKT", maldives: "MLE", male: "MLE"};
-const city = p => { if (!p) return ""; const c = IN.cityName ? IN.cityName(p) : p; return (c || p).split(",")[0].trim(); };
+const city = p => { if (!p) return ""; p = String(p).replace(/\s+(jana|jaana|jaane|hai|bus|buses|train|trains|flight|flights|ke liye|this|weekend|tomorrow|kal|aaj|ticket|tickets)\b.*$/i, "") || p; const c = IN.cityName ? IN.cityName(p) : p; return (c || p).split(",")[0].trim(); };
 const cityOf = p => { if (!p) return ""; const w = p.toLowerCase().split(",")[0].trim();
   const loc = IN.LOCALITIES[w] || IN.LOCALITIES[w.split(" ")[0]] || w.split(" ").map(x => IN.LOCALITIES[x]).find(Boolean);
   for (const [k, al] of Object.entries(IN.CITY_ALIASES)) if (k === w || al.includes(w)) return IN.cityName(k);
@@ -26,6 +26,8 @@ export function tripDate(q, today = new Date()) {
   const t = q.toLowerCase(), add = n => new Date(today.getTime() + n * 864e5), iso = d => d.toLocaleDateString("en-CA");   // the user's own calendar day
   if (/\b(parso|parson|day after tomorrow)\b/.test(t)) return iso(add(2));
   if (/\b(kal|tomorrow|tmrw|tmr)\b/.test(t)) return iso(add(1));
+  if (/\b(this weekend|weekend|is weekend|shanivar|saturday ko)\b/.test(t)) return iso(add(((6 - today.getDay() + 7) % 7) || 7));
+  if (/\bnext week\b/.test(t)) return iso(add(((1 - today.getDay() + 7) % 7) || 7));
   const days = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"], d = days.findIndex(x => t.includes(x) || t.includes(x.slice(0, 3) + " "));
   if (d >= 0) return iso(add(((d - today.getDay() + 7) % 7) || 7));
   const m = t.match(/\b(\d{1,2})\s*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/);
@@ -257,7 +259,7 @@ async function tables(f, q, opts) {
 async function shop(f, q, opts) {
   const ag = agent(byId("cheapest")); (opts.log || (() => {}))("checking prices…"); await ag.open();
   const want = (f.item || q).replace(/\b(buy|kharidna|kharid|price|sasta|cheapest|best|online)\b/gi, "").trim();
-  const max = (q.replace(/,(?=\d{3})/g, "").match(/(?:under|below|upto|up to|within|max|maximum|budget(?: of)?|less than|ke andar|tak|rs\.?|₹)\s*₹?\s*(\d+)\s*(k|000)?\b/i) || []);
+  const max = (q.replace(/,(?=\d{3})/g, "").match(/(?:under|below|upto|up to|within|max price|maximum|budget(?: of)?|less than|ke andar|tak|rs\.?|₹)\s*₹?\s*(\d+)\s*(k|000)?\b/i) || []);
   const args = {query: want, per_page: 20, sort: "relevance", ...(max[1] ? {max_price: +max[1] * (max[2] ? 1000 : 1)} : {})};
   const words = want.toLowerCase().split(/\s+/).filter(w => w.length > 1), acc = /\b(case|cover|back panel|charger|cable|tempered|screen guard|guard|protector|skin|adapter|stand|holder|lens|sticker|ring|glass|film|pouch|strap|mount|vinyl|wrap)\b/i;
   let r = await ag.call("search_products", args), over = "";

@@ -6,6 +6,7 @@ import {memoryCommand} from "./memory.js";
 import * as R from "./route.js";
 import {A2A, fetchCard} from "./a2a.js";
 import * as F from "./flows.js";
+import * as TR from "./translit.js";
 import * as A2F from "./a2aflows.js";
 export const VERSION = "bubble 2.1 beta";
 
@@ -34,7 +35,7 @@ function refineShopping(q, prev) {
 }
 const cap = x => String(x || "").replace(/\b\w/g, c => c.toUpperCase());
 export async function handle(q0, {model, embed, memory, relay, approve = async () => false, log = () => {}, today = new Date(), onQuick = () => {}, agents = true, dishTried = false} = {}) {
-  const q = (q0 || "").trim(), out = {q, steps: []};
+  const q = TR.toRoman((q0 || "").trim()), out = {q, steps: []};
   // 1. Guard: things code must decide, never a model
   if (!q || GIBBERISH(q)) return reply(out, "ask", `I didn't get that. ${EXAMPLES}`);
   if (B.HELP.test(q)) return reply(out, "help", B.HELP_TEXT);
@@ -57,11 +58,13 @@ export async function handle(q0, {model, embed, memory, relay, approve = async (
   const tu = (typeof performance !== "undefined" ? performance : Date).now();
   const form = await understand(q, {model: null, embed, prev, memory});
   out.msUnderstand = Math.round((typeof performance !== "undefined" ? performance : Date).now() - tu);   // understanding: classifier model + code; the generative model drives agents
+  for (const k of ["from", "to", "place"]) if (typeof form[k] === "string") form[k] = form[k].replace(/\s+(next week|this weekend|weekend|tomorrow|today|tonight|kal|aaj|parso|on \d.*|\d{1,2}\s*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*.*)$/i, "").trim();   // "mumbai next week" is Mumbai
   out.form = form;
   if (form.need === "unclear") {
     if (/^(hi|hello|hey|hii+|namaste|thanks|thank you|ok|okay)\b/i.test(q)) return reply(out, "help", `Hi! ${EXAMPLES}`);
     const pl = IN.findPlaces(q).places;
-    if (pl.length >= 2) return reply(out, "ask", `${pl[0].name} to ${pl[1].name} - by bus, train, cab or flight? Reply with one word.`);
+    if (pl.length >= 2 && !dishTried) { const fp = IN.findPlaces(q), when = (q.match(/\b(today|tomorrow|kal|aaj|parso|this weekend|weekend|next week|on \d{1,2}\s*\w+|\d{1,2}\s*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*)\b/i) || [""])[0];
+      return handle(`${(fp.from || pl[0]).name} se ${(fp.to || pl[1]).name} ${when} jana hai`.trim(), {model, embed, memory, relay, approve, log, today, onQuick, agents, dishTried: true}); }   // a trip with no mode named: show buses and flights together rather than asking
     // "best X in <place>", "X near <place>": a thing in a real place is a local search, even when Bubble has never heard of X
     if (pl.length === 1 && !out.localTried) { const item = q.replace(new RegExp(pl[0].name, "i"), " ").replace(/\b(best|good|top|famous|nice|great|tasty|where|can|i|get|find|buy|want|to|the|a|an|in|near|at|around|me|some|any|please|kahan|milega|mile)\b/gi, " ").replace(/\s+/g, " ").trim();
       if (item && item.split(" ").length <= 3) return handle(`${item} near ${pl[0].name}`, {model, embed, memory, relay, approve, log, today, onQuick, agents}).then(r => ({...r, localTried: true})); }

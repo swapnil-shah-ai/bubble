@@ -86,9 +86,9 @@ export function answer(q, items, shown = 6, kind = null) {
     const pm = Math.min(...pool.map(x => x.p)), dm = Math.min(...pool.filter(x => x.d).map(x => x.d)) || 0;
     const sc = x => x.p / pm + (dm && x.d ? x.d / dm : 1) + (/\bWL\b|sold out|not available/i.test(x.it.text) && !/\bAVL\b|\bCNF\b/.test(x.it.text) ? 2 : 0) + (/\b2S\b|general|unreserved/i.test(x.it.text) ? 1.2 : 0);
     const pick = pool.reduce((a, b) => sc(b) < sc(a) ? b : a), why = [];
-    if (cheap && pick.i !== cheap.i) { const more = `₹${(pick.p - cheap.p).toLocaleString("en-IN")} more than the cheapest`, cd = durOf(cheap.it), gain = cd && pick.d ? cd - pick.d : 0;
+    if (cheap && pick.i !== cheap.i) { const more = pick.p === cheap.p ? "Same price as the cheapest" : `₹${(pick.p - cheap.p).toLocaleString("en-IN")} more than the cheapest`, cd = durOf(cheap.it), gain = cd && pick.d ? cd - pick.d : 0;
       why.push(/\b2S\b/.test(cheap.it.text) && !/\b2S\b/.test(pick.it.text) ? `${more}, but a proper berth or seat instead of second sitting` : gain >= 30 ? `${more}, but ${gain >= 60 ? Math.floor(gain / 60) + "h " : ""}${gain % 60 ? gain % 60 + "m" : ""} faster`.replace(/ $/, "") : /\bWL\b/.test(cheap.it.text) && /\bAVL\b|\bCNF\b/.test(pick.it.text) ? `${more}, but seats are available` : `${more}, with better timing`); }
-    else if (cheap && pick.i === cheap.i) why.push(fast && fast.i === pick.i ? "it's both the cheapest and the fastest" : "it's the cheapest without a much longer trip");
+    else if (cheap && pick.i === cheap.i) why.push(!pick.d ? "it's the lowest price here" : fast && fast.i === pick.i ? "it's both the cheapest and the fastest" : "it's the cheapest without a much longer trip");
     const seat = (String(pick.it.text).match(/\b(?:1A|2A|3A|3E|SL|CC|EC|2S)\b[^·]*$/) || [])[0];
     return {kind: "decide", text: `I'd take ${desc(pick.it, pick.i)}.\nWhy: ${why[0] || "the best balance of price and time here"}.${seat ? `\nSeats: ${seat.trim()}.` : ""}`, facts};
   }
