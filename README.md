@@ -1,8 +1,9 @@
 # Bubble : a personal agent that lives on your device
 
-**Read the full thesis as a PDF : [Bubble thesis.pdf](Bubble%20thesis.pdf)** (23 pages, updated 17 Dec 2026) · **What changed in each version : [CHANGELOG.md](CHANGELOG.md)**
+**Read the full thesis as a PDF : [Bubble thesis.pdf](Bubble%20thesis.pdf)** (26 pages, updated 21 Dec 2026) · **What changed in each version : [CHANGELOG.md](CHANGELOG.md)**
 
 Swapnil Shah · December 2026 · Live at [bubble.connectswapnil.workers.dev](https://bubble.connectswapnil.workers.dev)
+
 
 ## Bubble in one page
 
@@ -18,8 +19,9 @@ The bet is simple. Every company will soon publish an agent for its service, the
 
 **What it looks like on an iPhone :** the first screen offers examples that are shown only when their vertical agent is answering. The second shows "kal pune se goa bus" followed by "night wali sleeper" : live night buses from Paytm Travel's agent, each with its price and a button to pick a seat.
 
-<img src="docs/bubble-home.png" alt="Bubble's first screen on an iPhone" width="300">
-<img src="docs/bubble-results.png" alt="Live night buses from Pune to Goa, refined by a follow-up" width="300">
+&#91;image: Bubble's first screen on an iPhone\]
+
+&#91;image: Live night buses from Pune to Goa, refined by a follow-up\]
 
 ## The problem : one app per task
 
@@ -34,40 +36,56 @@ With these, a **vertical agent** is a company's agent for its own service (Paytm
 
 ## How a request flows
 
-```
-You type ─▶ Bubble on your device: guard ─▶ understand ─▶ remember ─▶ route ─▶ the company's agent (MCP or A2A)
-                                                            └ live results checked on the device ─▶ you confirm ─▶ booked or paid on the company's page
-```
+*Diagram: Your request is understood on your device; only what the job needs leaves it (how a request flows · today and tomorrow)*
 
-**Guard** refuses money transfers and instructions hidden inside messages, in code, before any model runs. **Understand** works out what you mean with the on-device model and code. **Remember** adds what you told it before, such as "veg only" or your home area. It shows you when it does. **Route** picks the vertical agent that can answer and sends it only the request, with nothing that identifies you.
+From v2.3 the on-device LLM reads every message first. Code never decides what you meant; it is the harness around the LLM.
 
-Where a vertical agent accepts bookings from outside agents (IndiaRestros for tables, FareEagle for flights and hotels), Bubble now completes the request: it fills that agent’s own form from what you said, runs a dry run where the agent offers one, and sends only after your explicit yes. Payment still happens on the company's page. Where the agent is closed, the answer ends on the company's page. Tomorrow, when vertical agents accept a confirmed order from a horizontal agent, the last step happens inside Bubble after your explicit yes and no app is opened at all.
+1. **Guard (code).** Tricks to change Bubble, hacking, paying bills or moving money, and impossible trips (a train to Pakistan) are refused before anything else runs.
+2. **Understand (LLM, call 1).** The LLM reads your message as you typed it, in any script or language, with what is on screen and what Bubble last asked. It decides the kind of message (a new job, a question about the results, "you decide", a missing detail, chat or a refusal) and the details: the job, places, date, budget, and a short search phrase.
+3. **Check (harness).** Only values you actually said are kept. If the LLM’s reading contradicts plain signs in the message (two places named but one missing, results on screen but read as a new job), it is asked once more with that note. The final reading is the LLM’s.
+4. **Find (finder.js).** Bubble’s list of open agents is searched with the LLM’s search phrase. This retrieves candidates; it decides nothing.
+5. **Choose (LLM, call 2).** The LLM picks the company agent that serves the job, or says none does, which becomes an honest “not yet”.
+6. **Act.** For an open agent the LLM picks its tool and fills it (call 3). The agent is called over MCP or A2A. Anything that sends your details needs your Confirm; anything that pays, deletes or signs in never runs.
+7. **Reply (LLM, call 4).** One short line about the results; it is dropped if it states a number that is not in them.
+8. **Next message.** It goes back to step 2 with the results as context. A filter or a pick is carried out on the device with no new request.
 
 ## The on-device model, explained simply
 
-Bubble understands messages with a 0.3 GB model that runs inside the browser on your own device. It is a small transformer, but not the kind that chats. It never writes a word. Its only job is to turn a sentence into a list of 768 numbers that capture its meaning, so that sentences with the same meaning land close together.
+***From v2.3 an on-device LLM is mandatory: no intelligence, no Bubble.*** Only with an LLM deciding every step is Bubble an agent; without it, it would be an automation website. On the first visit Bubble says which model it picked for that device and why, downloads it once with one tap and keeps it in the browser. Nothing you type leaves the device to be understood.
 
-Bubble keeps a few example sentences for each kind of request ("cab to airport", "kal pune se goa bus", "geyser kharab ho gaya"). When you type, the model turns your message into numbers and Bubble picks the kind of request whose examples sit closest. Code then reads the details that must be exact : places, dates, amounts and prices. A rule in code, never the model, refuses anything that moves money.
+A second, much smaller model (0.3 GB) turns sentences into meaning numbers. It is used only to search Bubble’s list of agents and to read follow-ups; it never decides what you want. Until v2.2 this meaning model and code understood requests and the LLM was optional. That broke the thesis and was reversed in v2.3.
 
-**Why this instead of a chat model like the ones behind ChatGPT or Claude :**
-
-|  | Chat model on a server | Chat model on the phone | Bubble's meaning model on the phone |
-| --- | --- | --- | --- |
-| Size | Not on the device | 0.4 to 5 GB | 0.3 GB |
-| Cost per message | Pay per message | Free | Free |
-| Can invent an answer | Yes | Yes | No : it only compares meanings |
-| Works on an iPhone browser | Yes | The 1.1 GB model crashed Safari in our tests | Yes : ready in about 5.5 s, about 0.26 s a message |
-| Your words leave the device | Yes | No | No |
-
-**What this buys :** understanding costs nothing to run, works offline after one download, cannot make things up and keeps every word you type on your device. The trade is that a meaning model can choose but cannot reason. Bubble is designed so that every model decision is a choice among a few known options and everything else is code.
-
-We chose the model by testing three on the same unseen messages, including a final set of 22 Hinglish messages nobody tuned on :
+The meaning model used for search was chosen by testing three on the same unseen messages, including a final set of 22 Hinglish messages nobody tuned on :
 
 | Model | Size | Test set 1 (30) | Test set 2 (18) | Hinglish exam (22) |
 | --- | --- | --- | --- | --- |
 | EmbeddingGemma 300M (chosen) | 0.3 GB | 28 | 17 | 19 |
 | BGE-M3 | 0.6 GB | 27 | 17 | 15 |
 | Granite 107M | 0.1 GB | 28 | 15 | 14 |
+
+### Bubble’s intelligence (from 1.14, mandatory from 2.3)
+
+Bubble’s reasoning model runs entirely in the browser. From 1.14 to 2.2 it was an optional download that helped only with follow-ups. From 2.3 it is required and reads every message first (see How a request flows). The model reasons; Bubble’s code, the harness, decides what is allowed and carries it out.
+
+- One model per device, chosen by what it can do, never by its operating system or app name. Where the browser can use the graphics chip: Ternary Bonsai 2 2B (520 MB) on phones such as the iPhone 15 Plus, Bonsai 2 4B (1.1 GB) or Qwen3.5-4B (2.8 GB) on stronger devices. Where it cannot, including WhatsApp’s built-in browser, the model runs on the processor: Qwen3.5-2B (1.3 GB) on laptops, Qwen3.5-0.8B (533 MB) on phones, with a note that replies are slower and will get faster as Bubble improves. Browsers that can run neither, such as Internet Explorer, are asked to open Bubble in Chrome, Safari, Edge or Firefox. If a model ever makes the page reload, Bubble remembers and offers the next smaller one.
+- **How it was chosen.** 36 small open models sat a 37-case exam built from Bubble’s real follow-ups. Qwen3.5-4B scored 31, Qwen3.5-2B 29 with worked examples, Bonsai 2 4B 28 and Bonsai 2 2B 22. Nothing under 1.3 GB scored above 22. Bonsai 2 2B was the only one that ran on an iPhone 15 Plus without crashing; the 4B ran out of memory there.
+- **The model proposes, the harness disposes.** The model returns one action (pick, filter, compare, answer, ask the company’s agent, new search). The harness checks it against the results, fixes predictable slips (“CC and 3A” means either class), carries it out in code and drops any answer containing a number that is not in the results.
+- **A small context layer.** Each turn the model sees the last request, which vertical agent answered, the results as structured fields, recent messages and what the user told Bubble. Common follow-ups (cheapest, fastest, class filters) are still answered instantly by code.
+- **Open and on the device.** The engine is Mentria’s WebGPU engine (MIT licence), the models are Apache 2.0, and the files are served from Bubble’s own address. The model stays in the browser until the user removes it under Memory; nothing the user types leaves the device.
+
+### Bubble does the job (v2 beta)
+
+From v2 beta, Bubble finishes a task in the conversation wherever a company’s agent allows it.
+
+The first is bus booking with AbhiBus, across India, private operators and state RTC buses. You ask for a bus, pick one, choose seats and stops, give names and a number, and see a Review screen with every detail that goes only to AbhiBus. Seats are held and the payment link comes back only after you tap Confirm. You pay on AbhiBus.
+
+Every step runs on the company’s own MCP tools, with no company-specific code. The same generic runtime reads any agent’s tools, turns its lists into choices, carries your choices into the next step and stops at Review. It was run across all 203 open agents in Bubble’s index: 114 answer with nothing to fill, and 23 of 26 that can complete a task reach Review and Confirm.
+
+You can answer each step in your own words. Code picks options and fills lists, seat codes and contacts on every device. The on-device intelligence fills free-form details such as names and ages, and code keeps only values you actually said.
+
+The rules are fixed in code. Creating or reserving something needs your Confirm. Paying, moving money, deleting and creating accounts never run. Sign-in, when a company requires it, happens on that company’s own page, stays between you and the company, and Bubble opens no session and stores nothing.
+
+Zomato can now be connected this way. Shop (Shopify stores that deliver to India) opens the exact item in the store’s own checkout.
 
 ## Off the algorithm
 
@@ -315,6 +333,13 @@ Each version below was tested on the live site before release. The code for ever
 | 1.9.0 | 17 Dec 2026 | Bubble completes requests: table booking through IndiaRestros, and any open agent’s booking, order or callback tool, sent only after the user confirms. Money and delete tools never run. |
 | 1.10.0 | 17 Dec 2026 | The schema bridge: steps built from each agent’s own tool description, fields matched by meaning, IDs carried between steps, a dry run before any booking. FareEagle flight booking works end to end. |
 | 1.11.0 | 17 Dec 2026 | Follow-ups for every answer from any agent (“only morning”, “under 5000”, “non-stop”, “only boAt”, “fastest”), filtered on the device. |
+| 1.12.0 | 18 Dec 2026 | Answers to follow-up questions about results (which is cheapest, why so cheap, compare two), and nine open models tested for wording replies on the device. |
+| 1.12.1 | 18 Dec 2026 | After the first iPhone crash: the reply model offered by device capability, never by operating system; crash watch; a button to free the space; seat availability answers. |
+| 1.14.0 | 19 Dec 2026 | Bubble’s intelligence on the device, one model picked per device after a 36-model exam; the harness that checks every action; a context layer; every train class and fare (CC or 3A, cheapest Tatkal); last results kept on the device for 24 hours; download shown as filling bubbles. (1.13 was built but folded into 1.14.) |
+| 2.0 beta | 20 Dec 2026 | Bubble does the job in the conversation through companies’ own agents. Bus booking with AbhiBus up to seats held and a payment link, after Review and Confirm. Answer any step in your own words. Generic runtime verified across 203 open agents. Zomato connect, Shop checkout links, Kiwi.com for flights abroad. Sweep: 98,513 MCP servers, 69,215 tested live, 5,759 A2A agents. |
+| 2.1 beta | 21 Dec 2026 | From the first outside testers and a harsh test of 3,271 messages: honest refusals with a button to tell Swapnil, new requests start fresh over old results, “you decide” and “most comfortable”, budgets, Hindi, Marathi and Gujarati script, two jobs in one message, 60 more airports, and train cards readable on phones. |
+| 2.2 beta | 21 Dec 2026 | Shopping goes to the store’s own pay page with the real delivered price: only the item and your pincode go to the store’s checkout (Universal Commerce Protocol), which returns item, shipping, tax, import duty and total. |
+| 2.3 beta | 21 Dec 2026 | The on-device LLM is mandatory and reads every message first; code is only the harness. Model by device capability, including the processor where the graphics chip can’t be used (WhatsApp’s browser). New chat look. Honest answers when an agent has no route. |
 
 ## Sources
 
