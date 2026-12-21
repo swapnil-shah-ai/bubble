@@ -11,6 +11,7 @@ import * as R from "./refine.js";
 import * as T from "./talk.js";
 import * as S from "./scope.js";
 import * as TR from "./translit.js";
+import * as UC from "./ucp.js";
 import * as BR from "./brain.js";
 import * as RT from "./router.js";
 import * as L from "./llm.js";
@@ -65,7 +66,25 @@ function card(it) {
   else if (it.price) side.append(el("span", "price", it.price));
   if (it.act?.book) button(side, "Book table", () => bookTable(it.act.book, q0));
   else if (it.act?.url) side.append(link(it.act.label, it.act.url));
+  if (it.act?.ucp) { const b = el("button", "btn", "Final price to my pincode"); b.onclick = () => landedFor(it, c); side.append(el("br"), b); }
   c.append(main, side); return c;
+}
+// The real delivered price from the store's own checkout: only the item and the pincode leave the phone.
+async function landedFor(it, c, pin) {
+  pin = pin || store.getItem("bubble.pincode") || "";
+  if (!UC.validPin(pin)) { const f = el("div", "fform"), i = el("input"); i.placeholder = "Your 6-digit pincode"; i.inputMode = "numeric"; i.maxLength = 6;
+    const go = el("button", "btn", "Get price"); go.onclick = () => { if (!UC.validPin(i.value)) { i.value = ""; i.placeholder = "6 digits, like 400064"; return; } f.remove(); landedFor(it, c, i.value.trim()); };
+    f.append(el("div", "dim", "Only this pincode goes to the store, to work out delivery."), i, go); c.after(f); i.focus(); return; }
+  try { store.setItem("bubble.pincode", pin); } catch {}
+  const w = el("div", "dim", `Asking ${it.act.ucp.seller} for the delivered price to ${pin}…`); c.after(w);
+  try { const r = await UC.landed("https://mcp.shop.com", it.act.ucp, pin, {relay: CFG.relay});
+    w.remove(); const d = el("div", "line bot");
+    if (r.noShip) d.textContent = `${r.seller} doesn't deliver to ${pin}.`;
+    else { d.textContent = `Delivered to ${pin}, from ${r.seller}:\n${r.lines.map(([k, v]) => `${k} ${v}`).join("\n")}\nTotal ${r.total}${(() => { const b = String(lastSearch).replace(/,/g, "").match(/(?:under|below|within|upto|up to|budget)\s*(?:rs\.?|₹)?\s*(\d+)\s*(k)?\b/i), lim = b ? +b[1] * (b[2] ? 1000 : 1) : 0, t = +String(r.total).replace(/[^\d]/g, ""); return lim && /₹/.test(r.total) && t > lim ? `\nThat's over your ₹${lim.toLocaleString("en-IN")} budget once delivered.` : ""; })()}${r.delivery ? `\n${r.delivery}` : ""}${r.problems.length ? `\nThe store says: ${r.problems.join("; ")}` : ""}\nYou enter your name, address and payment on ${r.seller}${/s$/.test(r.seller) ? "'" : "'s"} own page.`;
+      if (r.payUrl) d.append(el("br"), link(`Review and pay on ${r.seller}`, r.payUrl)); }
+    const ch = el("button", "btn", "Use another pincode"); ch.onclick = () => { try { store.removeItem("bubble.pincode"); } catch {} d.remove(); landedFor(it, c, ""); };
+    d.append(el("br"), ch); c.after(d); d.scrollIntoView({block: "nearest"}); }
+  catch (e) { w.textContent = `${it.act.ucp.seller} couldn't price this right now: ${e.message.slice(0, 120)}`; }
 }
 function trace(r, L, ms) {
   const bits = L.a2a ? ["understood on this device", `handed "${L.sent}" to ${L.by.replace(" (A2A)", "")}'s agent over A2A`, `it chose how to answer`]
@@ -209,6 +228,11 @@ async function handle(q, opt = {}) {
     return; }
   if (/^(disconnect|logout|log out)\b/i.test(q)) { AG.AGENTS.forEach(AG.disconnect); say("Disconnected every app. Bubble holds no app access on this device.", "bot"); return; }
   if (await speakToStep(q)) return;
+  const pm = q.match(/\b([1-9]\d{5})\b/), ucpItems = (pool.items || []).filter(x => x.act?.ucp);
+  if (pm && ucpItems.length && /\b(deliver\w*|price|pincode|pin|ship\w*|to|total|final|landed|kitne|kitna)\b/i.test(q)) {   // "final price of 2 to 400064"
+    const n = +(q.replace(pm[1], "").match(/\b(\d{1,2})\b/) || [])[1]; const it = (n && pool.items[n - 1]?.act?.ucp) ? pool.items[n - 1] : ucpItems[0];
+    const c = [...out.querySelectorAll(".card")].reverse().find(x => x.textContent.includes(it.text.split(" · ")[0])) || out.lastElementChild; landedFor(it, c, pm[1]); return; }
+  if (ucpItems.length && !pm && /\b(deliver\w*|pincode|pin ?code|pin)\b/i.test(q) && /\d{3,}/.test(q)) { say("A pincode has 6 digits, like 400064.", "bot"); return; }
   const carried = S.carry(q, prevQ, pool.items.length > 0);   // "eggless" after a cake, "from andheri" after a cab, "pg instead" after flats: continue the last request
   if (carried) { q = carried; lastQ = q; say(`Reading that as: "${q}"`, "dim"); }
   const sc = S.classify(q, pool.items.length > 0, pool.items.slice(0, 40).map(i => `${i.text} ${i.price || ""}`).join(" "));   // one place decides what kind of message this is

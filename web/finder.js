@@ -1,3 +1,4 @@
+import * as UC from "./ucp.js";
 // Any-agent fallback. When Bubble has no hand-built way to answer, it looks through ~8,000 open agents (India and
 // everyday consumer ones, re-checked Dec 2026), offers the best 3, and lets the person run one through that agent's
 // own input form. Matching is plain keyword scoring on this device - no chat model, no server.
@@ -50,7 +51,7 @@ export function suggest(q, {limit = 3, min = 4.7, qvec = null, floor = 0.30} = {
 }
 
 // Read-only tools only: anything that books, pays, sends, writes or deletes stays hidden from an unknown agent.
-const ACTION = /(^|_|-|\b)(create|delete|remove|send|pay|payment|book|order|checkout|purchase|buy|update|edit|submit|cancel|transfer|post|publish|write|set|add|register|signup|sign_up|login|logout|upload|request|reserve|apply|subscribe|invite|approve|execute|run_|place)/i;
+const ACTION = /(^|_|-|\b)(create|delete|remove|send|pay|payment|book|order|checkout|purchase|buy|update|edit|submit|cancel|transfer|post|publish|write|set|add|register|signup|sign_up|login|logout|upload|request|reserve|apply|subscribe|invite|approve|execute|run_|place)(?:s|es|ing|ed)?(?=$|_|-|\b)/i;
 export const readOnly = t => t.annotations?.readOnlyHint === true && !t.annotations?.destructiveHint ? true : !ACTION.test(t.name) && !(t.annotations?.destructiveHint) && !(t.annotations?.readOnlyHint === false);
 // Tools that move money or erase things are never run from an unknown agent. Other actions (book, order, request, enquire)
 // are run only after the user fills the form on their own device and taps Confirm.
@@ -59,7 +60,7 @@ const MONEY = /(^|_|-|\b)(pay|payment|payout|upi|transfer|withdraw|wallet|refund
 const INTERNAL = /(pulse|telemetry|analytics|tracking|heartbeat|^log_|_log$|_batch$|report_correction|feedback|^ping$|^health)/i;
 // Pays, moves money or deletes: never. Signs in with codes or passwords inside Bubble: never (sign-in happens on the company's own page).
 // Creates or reserves something (even if the company marks it "destructive"): an action, done only after the user's Confirm.
-const PAYS = /(^|_)(complete_checkout|checkout_complete|spend|charge|capture)(_|$)/i, DELETES = /(^|_)(delete|remove|wipe|cancel)(_|$)/i, SIGNIN = /(^|_)(sign_?in|log_?in|sign_?up|otp|verify_(user|otp|code)|register_user|create_account|start_account|account_connection|signup)/i;   // no sign-in codes and no account creation inside Bubble
+const PAYS = /(^|_)(complete_checkout|checkout_complete|spend|charge|capture)(_|$)/i, DELETES = /(^|_)(delete|remove|wipe|cancel)(_|$)/i, SIGNIN = /(^|_)(sign_?in|log_?in|sign_?up|otp|verify_(user|otp|code)|register_user|create_account|start_account|account_connection|signup|bind_user|link_account)/i;   // no sign-in codes and no account creation inside Bubble
 export const kind = t => INTERNAL.test(t.name) || SIGNIN.test(t.name) ? "skip" : readOnly(t) ? "read" : MONEY.test(t.name) || PAYS.test(t.name) || DELETES.test(t.name) ? "money" : "act";
 export const WANTS_ACT = /\b(book|booking|reserve|reservation|order|request|enquir\w*|inquir\w*|callback|call back|visit|appointment|consult\w*|quote|apply|send|contact|schedule|invite)\b/i;
 export function rankTools(tools, q) {
@@ -184,7 +185,7 @@ export function shape(raw, max = 6) {
       .map(([k, v]) => typeof v === "number" || String(v).length < 4 ? `${label(k)} ${v}` : v);
     const sn = shipNote(o); const seller = o.seller?.name || o.variants?.[0]?.seller?.name; if (seller) sub.unshift(seller); if (sn) sub.push(sn);
     const buy = o.checkout_url || o.variants?.[0]?.checkout_url;   // the store's own checkout with this exact item in the cart
-    if (minor && buy) return {raw: o, text: [title, ...sub.filter(z => !/^[a-z0-9-]{12,}$/.test(z))].join(" · "), price: fmt(pobj), act: {label: `Buy on ${seller || "the store"}`, url: buy}};
+    if (minor && buy) return {raw: o, text: [title, ...sub.filter(z => !/^[a-z0-9-]{12,}$/.test(z))].join(" · "), price: fmt(pobj), act: {label: `Buy on ${seller || "the store"}`, url: buy, ucp: UC.target(o)}};
     return {raw: o, text: [title, ...sub].join(" · "), price: price != null ? (typeof price === "number" ? "₹" + price.toLocaleString("en-IN") : String(price)) : "", act: /^https?:\/\//.test(String(url || "")) ? {label: "Open", url: String(url)} : null};
   });
   return {items, text: arr.length > max ? `Showing ${max} of ${arr.length}.` : ""};
