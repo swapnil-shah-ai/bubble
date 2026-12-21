@@ -249,11 +249,11 @@ async function handle(q, opt = {}) {
     return agentTurn(qOrig, q, prevQ); }
   const carried = opt.planned ? null : S.carry(q, prevQ, pool.items.length > 0);   // "eggless" after a cake, "from andheri" after a cab, "pg instead" after flats: continue the last request
   if (carried) { q = carried; lastQ = q; say(`Reading that as: "${q}"`, "dim"); }
-  const sc = S.classify(q, pool.items.length > 0, pool.items.slice(0, 40).map(i => `${i.text} ${i.price || ""}`).join(" "));   // one place decides what kind of message this is
+  const sc = opt.planned ? {kind: "new"} : S.classify(q, pool.items.length > 0, pool.items.slice(0, 40).map(i => `${i.text} ${i.price || ""}`).join(" "));   // one place decides what kind of message this is
   if (!opt.planned && ["impossible", "outside", "refuse", "upset", "small", "ask", "about"].includes(sc.kind)) { declineSay(q, sc); return; }
   if (sc.kind === "followup") { const fx = S.fixTypos(q); if (fx !== q.toLowerCase()) q = fx; }   // "aany sleeper" -> "any sleeper" before the filters read it
   if (!opt.planned && (sc.kind === "decide" || sc.kind === "comfort")) { chat(q, sc.kind); return; }
-  const mo = pool.items.length && lastSearch ? q.toLowerCase().match(/^(?:only |sirf )?(flights?|bus(?:es)?|trains?)(?: only| wala| wale)?$/) : null;
+  const mo = !opt.planned && pool.items.length && lastSearch ? q.toLowerCase().match(/^(?:only |sirf )?(flights?|bus(?:es)?|trains?)(?: only| wala| wale)?$/) : null;
   if (mo) { const m = mo[1].replace(/s$/, "").replace(/^buse$/, "bus"); return handle(`${lastSearch.replace(/\b(bus|buses|flights?|trains?|jana hai|jaana hai)\b/gi, " ").replace(/\s+/g, " ").trim()} ${m}`, {fresh: true, quiet: true}); }   // "flight only" on mixed results: the same trip, that mode
   if (sc.kind === "new" || opt.planned) opt = {...opt, fresh: true};
   const two = sc.kind === "new" && !opt.split && !opt.planned ? S.splitAsk(q) : null;
@@ -284,7 +284,7 @@ async function handle(q, opt = {}) {
   const status = say("Understanding…", "dim"), t0 = performance.now(); let shown = false;
   try {
     lastSearch = q;
-    const r = await C.handle(q, {embed: ears ? embed : null, model: null, memory, relay: CFG.relay, approve: askApproval,
+    const r = await C.handle(q, {planned: opt.planned, embed: ears ? embed : null, model: null, memory, relay: CFG.relay, approve: askApproval,
       log: m => { status.textContent = /asking|checking/i.test(m) ? m.replace(/^asking (.+)…$/, "Asking $1's agent…").replace(/^checking prices…$/, "Checking prices across stores…") : status.textContent; },
       onQuick: o => { if (my !== current) return; status.remove(); say(o.text, "bot"); linkButtons(o.links); shown = true; }});
     status.remove();

@@ -139,7 +139,13 @@ function finish(q, f, prev, memory) {
     f = {...f, need: f.need === "unclear" ? p.need : f.need, item: f.item && f.need === p.need && !/^(food|cab|bus)$/.test(f.item) ? (p.item && !p.item.includes(f.item) && /^(veg|jain|non veg|spicy|cheap|sasta|large|small|medium|ac|sleeper|half|full|extra \w+)$/.test(f.item.trim()) ? `${f.item} ${p.item}`.trim() : f.item) : (f.item || p.item),
          from: f.from || p.from, to: f.to || p.to, place: f.place || p.place, when: f.when || p.when};
   }
-  // memory: "home"/"office" words, and a default area for local needs
+  withMemory(f, t, memory);
+  if (!f.item && f.need !== "unclear" && !["cab", "bus", "train", "flight"].includes(f.need)) f.item = IN.contentWords(q, [f.place, f.from, f.to].join(" ")) || IN.NEEDS[f.need]?.say || "";
+  return f;
+}
+
+// The user's own saved facts (home, office, diet) added to a request, whoever read it: the LLM in 2.3, code before.
+export function withMemory(f, t, memory) {
   const prof = memory?.profile || {};
   for (const k of ["from", "to", "place"]) { if (/^(home|ghar)$/.test(f[k]) && prof.home) f[k] = prof.home; if (/^(office|work)$/.test(f[k]) && prof.office) f[k] = prof.office; }
   if (/\b(home|ghar)\b/.test(t) && prof.home && f.need === "cab" && !f.to) f.to = prof.home;
@@ -147,6 +153,5 @@ function finish(q, f, prev, memory) {
   f.memUsed = [];
   if (LOCAL.has(f.need) && !f.place) { const d = prof.home || memory?.usualArea?.(); if (d) { f.place = d; f.placeFrom = prof.home ? "your home" : "your usual area"; f.memUsed.push(prof.home ? `near your home (${d})` : `your usual area (${d})`); } }
   if (f.need === "food" && /veg|jain/.test(prof.diet || "") && !/\b(veg|jain|chicken|mutton|fish|egg)\b/.test(f.item)) { f.item = `${prof.diet === "jain" ? "jain" : "veg"} ${f.item || ""}`.trim(); f.memUsed.push(`${prof.diet === "jain" ? "Jain" : "veg"} only, as you told me`); }
-  if (!f.item && f.need !== "unclear" && !["cab", "bus", "train", "flight"].includes(f.need)) f.item = IN.contentWords(q, [f.place, f.from, f.to].join(" ")) || IN.NEEDS[f.need]?.say || "";
   return f;
 }

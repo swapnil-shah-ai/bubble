@@ -116,11 +116,12 @@ export function check3(raw, tools, q, aliases = {}) {
 }
 
 // ---- call 4: one short line about the results; any number or name not in the results is rejected
-export const SYS4 = `You are Bubble. In one short sentence (under 25 words), tell the user the most useful thing about these results for what they asked. Use only facts from the results. Reply with JSON only: {"say":"..."}`;
+export const SYS4 = `You are Bubble. In one short sentence (under 25 words), tell the user the most useful thing about these results for what they asked. Use only facts from the results. Describe the results; never tell the user to book, buy, order or pick anything. Reply with JSON only: {"say":"..."}`;
 export const PRE4 = '{"say":"';
 export const user4 = (q, items) => `User asked: ${q}\nResults:\n${items.slice(0, 6).map((it, i) => `${i + 1}. ${String(it.text).slice(0, 140)}${it.price ? " | " + it.price : ""}`).join("\n")}`;
 export function check4(raw, items) {
   const p = parse(raw); const s = String(p?.say || "").trim(); if (!s || s.length > 220) return null;
+  if (/^(book|buy|order|pick|choose|select|go for|try|grab|get)\b/i.test(s)) return null;   // a reply describes; it never tells the user what to do
   const facts = items.map(it => `${it.text} ${it.price || ""}`).join(" ").replace(/,/g, "");
   for (const n of s.replace(/,/g, "").match(/\d+(\.\d+)?/g) || []) if (!facts.includes(n)) return null;
   return s;

@@ -1,7 +1,7 @@
 // Bubble core: the blocks in order. Guard -> Understand -> Check (in intent.finish) -> Route -> Act -> Remember -> Reply.
 import * as B from "./bubble.js";
 import * as IN from "./india.js";
-import {understand} from "./intent.js";
+import {understand, withMemory} from "./intent.js";
 import {memoryCommand} from "./memory.js";
 import * as R from "./route.js";
 import {A2A, fetchCard} from "./a2a.js";
@@ -34,7 +34,7 @@ function refineShopping(q, prev) {
   return `buy ${item} ${price || prevPrice}`.replace(/\s+/g, " ").trim();
 }
 const cap = x => String(x || "").replace(/\b\w/g, c => c.toUpperCase());
-export async function handle(q0, {model, embed, memory, relay, approve = async () => false, log = () => {}, today = new Date(), onQuick = () => {}, agents = true, dishTried = false} = {}) {
+export async function handle(q0, {planned, model, embed, memory, relay, approve = async () => false, log = () => {}, today = new Date(), onQuick = () => {}, agents = true, dishTried = false} = {}) {
   const q = TR.toRoman((q0 || "").trim()), out = {q, steps: []};
   // 1. Guard: things code must decide, never a model
   if (!q || GIBBERISH(q)) return reply(out, "ask", `I didn't get that. ${EXAMPLES}`);
@@ -53,10 +53,13 @@ export async function handle(q0, {model, embed, memory, relay, approve = async (
   // 2. Understand (model chooses, code cross-checks), with conversation + memory
   let prev = memory?.recent();
   // 2a. A refinement of the shopping results on screen ("only boat", "under 2000", "boat ke under 1500") becomes a fuller request
-  const rq = refineShopping(q, prev);
+  const rq = planned ? null : refineShopping(q, prev);
   if (rq) { out.refined = rq; return handle(rq, {model, embed, memory, relay, approve, log, today, onQuick, agents}).then(r => ({...r, refinedFrom: q})); }
   const tu = (typeof performance !== "undefined" ? performance : Date).now();
-  const form = await understand(q, {model: null, embed, prev, memory});
+  // v2.3: the on-device LLM's reading (planned) is used as it is; code only adds the user's saved facts. Without it, the 1.x reader.
+  const form = planned ? withMemory({need: IN.NEEDS[planned.need] ? planned.need : "unclear", item: planned.item || (["bus", "train", "flight", "cab"].includes(planned.need) ? "" : IN.NEEDS[planned.need]?.say || ""),
+      from: planned.from || "", to: planned.to || "", place: planned.place || planned.from || "", when: "", followup: false, src: "llm"}, q.toLowerCase(), memory)
+    : await understand(q, {model: null, embed, prev, memory});
   out.msUnderstand = Math.round((typeof performance !== "undefined" ? performance : Date).now() - tu);   // understanding: classifier model + code; the generative model drives agents
   for (const k of ["from", "to", "place"]) if (typeof form[k] === "string") form[k] = form[k].replace(/\s+(next week|this weekend|weekend|tomorrow|today|tonight|kal|aaj|parso|on \d.*|\d{1,2}\s*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*.*)$/i, "").trim();   // "mumbai next week" is Mumbai
   out.form = form;
