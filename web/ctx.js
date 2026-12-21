@@ -15,6 +15,7 @@ export const SYS = `You are Bubble, a personal agent on the user's own device. T
 Train classes 1A, 2A, 3A and CC are AC; SL and 2S are not. Status AVL = seats available, WL = waitlisted, RAC = can board and share a berth.
 Examples (other results, same rules):
 - "lowest fare?" -> {"action":"pick","by":"price","order":"lowest"}
+- "only boAt" -> {"action":"filter","where":[{"field":"name","op":"in","value":["boAt"]}]}
 - "only sleeper" -> {"action":"filter","where":[{"field":"class","op":"in","value":["SL"]}]}
 - "AC wale with seats" -> {"action":"filter","where":[{"field":"class","op":"in","value":["1A","2A","3A","CC"]},{"field":"status","op":"in","value":["AVL"]}]}
 - "shortest flight with no stops" -> {"action":"pick","by":"duration_min","order":"lowest","where":[{"field":"stops","op":"eq","value":0}]}

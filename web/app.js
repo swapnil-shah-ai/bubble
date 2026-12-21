@@ -205,7 +205,7 @@ async function speakToStep(q) {
     const leaf = [], flat = f => f.sub ? leaf.push(f) : leaf.push(f); active.form.fs.forEach(flat);
     let v = SP.fillFromWords(leaf, q);
     if (L.ready() && leaf.some(f => f.sub || PERSONAL.test(f.k))) {
-      try { const pr = SP.llmPrompt(leaf, q); const got = SP.checkLLM(leaf, H.parse(await L.propose(pr.system, pr.user, pr.prefix, 20000)), q);
+      try { const pr = SP.llmPrompt(leaf, q); const got = SP.checkLLM(leaf, H.parse(await L.propose(pr.system, pr.user, pr.prefix, LLM_MS)), q);
         for (const [k, x] of Object.entries(got)) if (Array.isArray(x) || v[k] == null) v[k] = x; } catch {}   // people from the intelligence; lists, codes and contacts from code
     }
     if (Object.keys(v).length) { active.form.redo(v); say("Filled in what you said. Check the form above.", "dim"); return true; }
@@ -315,7 +315,13 @@ async function think(q) {
   const list = pool.r ? R.apply(pool.items, pool.r) : pool.items;
   const c = CX.build({q, items: list, title: pool.title, by: pool.by, memory}), status = say("Thinking on this phone…", "dim");
   let res;
-  try { res = H.run(H.parse(await L.propose(CX.SYS, c.user, CX.PREFIX)), c.fields, q); }
+  try { let a = H.parse(await L.propose(CX.SYS, c.user, CX.PREFIX, LLM_MS));
+    if (a && a.action === "pick" && !["price", "duration_min", "departs", "carpet_sqft", "rating", "seats_left", "eta_min", "bhk"].includes(a.by))   // picking "the lowest name" means nothing: ask the model once more
+      a = H.parse(await L.propose(CX.SYS, c.user + `\nCheck: "pick by ${a.by}" makes no sense. If the user named a brand or word, use filter on name with their words.`, CX.PREFIX, LLM_MS)) || a;
+    const words = q.toLowerCase().replace(/\b(only|sirf|just|show|me|wala|wale|wali|the ones?)\b/g, " ").replace(/\s+/g, " ").trim();
+    if (a && a.action === "pick" && !["price", "duration_min", "departs", "carpet_sqft", "rating", "seats_left", "eta_min", "bhk"].includes(a.by) && words)   // a known slip after the second try: narrow by the user's own words
+      a = {action: "filter", where: [{field: "name", op: "in", value: [words]}]};
+    res = H.run(a, c.fields, q); }
   catch (e) { status.remove(); if (/slow/.test(e.message)) say("That took too long on this phone, so Bubble answered without its intelligence.", "dim"); return false; }
   status.remove();
   const done = () => { say("Understood on this phone by Bubble's intelligence · checked against the results by code · nothing sent", "trace"); scroll(); return true; };
@@ -396,17 +402,24 @@ async function startBrain(t, quiet = false) {
 
 // ---- v2.3: one turn of the agent. LLM call 1 understands, finder retrieves, LLM call 2 picks the agent, the executors act,
 // LLM call 4 sums up. The harness (plan.js check*) keeps only what the user said; guardrails refuse tricks, money moves and impossible trips.
-let pending = [], askPending = "", lastPlan = null;   // askPending: Bubble just asked for a missing detail; the next message answers it
+let pending = [], askPending = "", lastPlan = null;
+const LLM_MS = new URLSearchParams(location.search).get("llm") === "test" ? 240000 : 45000;   // tests run the model on a slow server processor   // askPending: Bubble just asked for a missing detail; the next message answers it
 const poolText = () => pool.items.slice(0, 40).map(i => `${i.text} ${i.price || ""}`).join(" ");
 function critic(u, rom, hasPool) {   // a second look: when the model's reading disagrees with plain signs in the message, it is asked once more
   if (!u) return null; const g = S.classify(rom, hasPool, poolText()), pl = IN.findPlaces(rom).places;
-  if (u.kind === "new" && hasPool && /\b(only|sirf|just)\b/i.test(rom) && !pl.length) return "With results on screen, 'only X' narrows them down: this is a followup.";
+  const onlyW = rom.replace(/\b(only|sirf|just|wala|wale|wali|show|me)\b/gi, " ").trim().toLowerCase();
+  if (u.kind === "new" && hasPool && /\b(only|sirf|just)\b/i.test(rom) && !pl.length && onlyW && poolText().toLowerCase().includes(onlyW)) return "What the user names is already on screen: this is a followup that narrows the results.";
   if (["ask", "chat"].includes(u.kind) && hasPool && ["followup", "decide", "comfort"].includes(g.kind)) return "The results on screen are what the user means: this is a followup about them.";
   if (u.kind === "ask" && g.need?.strong && u.need !== g.need.need) return `Check the job type: this looks like ${g.need.need}, not ${u.need}.`;
   if (u.kind === "new" && hasPool && g.kind === "followup") return "The message names nothing new; it is about the results on screen (followup), unless it clearly asks for a new job.";
   if (u.kind === "followup" && g.kind === "new" && (g.need?.strong || pl.length)) return "The message names a new product, dish or place: it is a new job (new).";
   if (["chat", "ask"].includes(u.kind) && g.need?.strong && (pl.length || g.need.item)) return "The message asks for a job with enough detail: kind is new.";
   if (u.kind === "new" && u.need !== g.need?.need && g.need?.strong && ["shopping", "food", "bus", "train", "flight", "rent"].includes(g.need.need)) return `Check the job type: this looks like ${g.need.need}, not ${u.need}.`;
+  if (u.kind === "new") {   // every word the user said should show up in the reading; a dropped word is sent back once
+    const STOPW = /^(i|me|my|mujhe|muje|want|need|chahiye|please|pls|plz|only|sirf|just|instead|of|the|a|an|for|to|in|at|near|from|se|ka|ki|ke|ko|hai|mein|me|and|or|show|find|get|give|book|buy|order|kar|karo|do|some|any|one|ones|wala|wali|wale|under|below|within|budget|rs|inr|kal|aaj|today|tomorrow|tonight|parso|this|next|week|weekend|on)$/;
+    const got = [u.item, u.from, u.to, u.place, u.need, u.when, u.date, u.search].join(" ").toLowerCase();
+    const miss = rom.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 1 && !STOPW.test(w) && !/^\d+k?$/.test(w) && !got.includes(w));
+    if (miss.length && miss.length <= 3) return `Your reading leaves out the user's words: ${miss.join(", ")}. Put them where they belong (usually item), and keep the previous request's details if the user is changing it.`; }
   const num = rom.replace(/,/g, "").match(/\b(?:under|below|within|upto|up to|budget|max|less than|ke andar|tak)\s*(?:rs\.?|₹)?\s*(\d{3,7})/i);
   if (u.kind === "new" && num && !u.budget) return `The user gave a budget: ${num[1]} rupees. Put it in budget.`;
   if (u.kind === "new" && g.need?.item && u.item && g.need.item.split(" ").length > u.item.split(" ").length && u.need === "shopping") return `Keep the user's full product words in item: "${g.need.item}".`;
@@ -423,11 +436,11 @@ async function agentTurn(qo, rom, prevQ) {
 }
 async function agentInner(qo, rom, prevQ) {
   const hasPool = pool.items.length > 0, st = say("Thinking on this device", "dim think"), t0 = performance.now();
-  const ctx = {onScreen: hasPool ? `${pool.title || "results"}: ` + pool.items.slice(0, 4).map((x, i) => `${i + 1}. ${String(x.text).slice(0, 70)} ${x.price || ""}`).join("; ") : "", lastAsk: askPending, places: IN.findPlaces(rom).places.map(x => x.name), days: (rom.toLowerCase().match(/\b(day after tomorrow|parso|kal|aaj|tomorrow|today|tonight|this weekend|next week)\b/) || [""])[0].replace(/^kal$/, "kal (tomorrow)").replace(/^aaj$/, "aaj (today)").replace(/^parso$/, "parso (day after tomorrow)")}; askPending = "";
+  const ctx = {onScreen: hasPool ? `${pool.title || "results"}: ` + pool.items.slice(0, 4).map((x, i) => `${i + 1}. ${String(x.text).slice(0, 70)} ${x.price || ""}`).join("; ") : "", lastAsk: askPending, prev: lastPlan ? (lastPlan.q || P.canonical(lastPlan)) : "", prevJson: lastPlan ? JSON.stringify(Object.fromEntries(["need", "item", "from", "to", "place", "date", "budget"].filter(k => lastPlan[k]).map(k => [k, lastPlan[k]]))) : "", places: IN.findPlaces(rom).places.map(x => x.name), days: (rom.toLowerCase().match(/\b(day after tomorrow|parso|kal|aaj|tomorrow|today|tonight|this weekend|next week)\b/) || [""])[0].replace(/^kal$/, "kal (tomorrow)").replace(/^aaj$/, "aaj (today)").replace(/^parso$/, "parso (day after tomorrow)")}; askPending = "";
   let u = null;
-  try { u = P.check1(await L.propose(P.SYS1, P.user1(qo, ctx), P.PRE1, 45000), qo, {hasPool});
+  try { u = P.check1(await L.propose(P.SYS1, P.user1(qo, ctx), P.PRE1, LLM_MS), qo, {hasPool, prev: ctx.prev});
     const hint = critic(u, rom, hasPool);
-    if (hint) { const u2 = P.check1(await L.propose(P.SYS1, P.user1(qo, ctx) + "\nCheck: " + hint, P.PRE1, 45000), qo, {hasPool}); if (u2) u = u2; } }
+    if (hint) { const u2 = P.check1(await L.propose(P.SYS1, P.user1(qo, ctx) + "\nCheck: " + hint, P.PRE1, LLM_MS), qo, {hasPool, prev: ctx.prev}); if (u2) u = u2; } }
   catch (e) { st.remove(); say(/slow/.test(e.message) ? "Bubble's intelligence took too long on this device. Try again in a moment." : "Bubble's intelligence couldn't read that. Try saying it another way.", "bot"); return; }
   st.remove();
   if (!u) { say("I couldn't follow that. Say it like \"bus pune to goa tomorrow\" or \"biryani in indore\".", "bot"); return; }
@@ -437,12 +450,9 @@ async function agentInner(qo, rom, prevQ) {
   if (u.kind === "new" && !hasPool && u.need === "other" && !u.item && !u.place && !u.from) { say("There are no results on screen yet. Tell me what you need, like \"bus pune to goa tomorrow\".", "bot"); return; }
   if (u.kind === "decide") { if (hasPool) chat(rom, "decide"); else say("There are no results on screen yet. Search first, then say \"you decide\".", "bot"); return; }
   if (u.kind === "followup") {
-    const want = rom.replace(/\b(only|sirf|just|wala|wale|wali|show|me|the ones?|from|by|brand)\b/gi, " ").replace(/\s+/g, " ").trim();
-    if (/\b(only|sirf|just)\b/i.test(rom) && want && want.split(" ").every(w => w.length > 2) && !poolText().toLowerCase().includes(want.toLowerCase()) && lastPlan?.item) {   // "the whole truth only": nothing on screen by that name - look for it within what they were browsing
-      say(`None of these are "${want}". Looking for ${want} ${lastPlan.item}…`, "dim"); await handle(`${want} ${lastPlan.item}`, {fresh: true, planned: {...lastPlan, item: `${want} ${lastPlan.item}`}, quiet: true}); return sumUp(qo); }
     if (await think(rom)) return; const rf = R.parse(rom); if (rf) { showRefined(rom, rf); return; } const pick = pickFromLast(rom); if (pick && pick.it.act?.url) { const d = say(`This one: ${pick.it.text} ${pick.it.price || ""}`, "bot"); d.appendChild(el("br")); d.appendChild(link(pick.it.act.label, pick.it.act.url)); return; } chat(rom); return; }
   // a new job
-  lastPlan = u;
+  lastPlan = {...u, q: qo};
   const can = P.canonical(u), bits = [u.need !== "other" && u.need, u.item, u.from && u.to ? `${u.from} → ${u.to}` : u.from || u.to, u.place, u.date, u.budget && "under ₹" + u.budget.toLocaleString("en-IN")].filter(Boolean);
   say(`Understood: ${bits.join(" · ") || u.search} (${(ms / 1000).toFixed(1)} s on this device)`, "dim");
   const cands = (BUILTIN[u.need] || []).map(id => AG.AGENTS.find(a => a.id === id)).filter(a => a && AG.usable(a)).map(a => ({id: a.id, name: a.name, does: a.does.join(", ") + (a.login ? " (after you sign in)" : ""), builtin: true}));
@@ -454,7 +464,7 @@ async function agentInner(qo, rom, prevQ) {
     if (b && !cands.some(c => c.id === b.id) && b.does.some(d => d.startsWith(u.need))) { cands.push({id: b.id, name: b.name, does: b.does.join(", "), builtin: true}); continue; }
     if (!bh.has(hh)) cands.push({id: "f" + cands.length, name: nice(x.n) || host(x.u), does: x.d, x}); }
   let pick = cands[0]?.builtin ? cands[0].id : null;   // the LLM already named the job; where Bubble has a company agent for it, no second call (faster on phones)
-  if (cands.length && !pick) try { pick = P.check2(await L.propose(P.SYS2, P.user2(u, cands), P.PRE2, 30000), cands); } catch {}
+  if (cands.length && !pick) try { pick = P.check2(await L.propose(P.SYS2, P.user2(u, cands), P.PRE2, LLM_MS), cands); } catch {}
   if (!cands.length || pick === "none" || !pick) {
     if (cands.length && !pick) pick = cands[0].id;   // the model gave no valid answer: the first candidate, which the user still confirms
     else { say("Bubble can't do that yet. None of the companies' agents it can reach does this today.", "bot"); tellButton(qo); return; } }
@@ -464,14 +474,14 @@ async function agentInner(qo, rom, prevQ) {
 }
 async function sumUp(qo) {   // LLM call 4: one line about the results, rejected if it states a number that isn't in them
   if (!pool.items.length || !L.ready()) return;
-  try { const s = P.check4(await L.propose(P.SYS4, P.user4(qo, pool.items), P.PRE4, 30000), pool.items); if (s) say(s, "bot"); } catch {}
+  try { const s = P.check4(await L.propose(P.SYS4, P.user4(qo, pool.items), P.PRE4, LLM_MS), pool.items); if (s) say(s, "bot"); } catch {}
 }
 async function tryAgentLLM(x, qo, u) {
   const who = {name: host(x.u).split(".")[0].replace(/^\w/, ch => ch.toUpperCase()), host: new URL(x.u).host}, ag = FD.agentFor(x);
   try { await ag.open(); } catch (e) { say(`${host(x.u)}'s agent didn't answer just now.`, "bot"); return; }
   const tools = FD.rankTools(ag.list || [], qo).filter(t => B.startable(t)).slice(0, 8);
   if (!tools.length) { say(`${host(x.u)}'s agent only offers tools that move money or erase things. Bubble never runs those.`, "bot"); return; }
-  let ch = null; try { ch = P.check3(await L.propose(P.SYS3, P.user3(qo, u, tools), P.PRE3, 30000), tools, qo); } catch {}
+  let ch = null; try { ch = P.check3(await L.propose(P.SYS3, P.user3(qo, u, tools), P.PRE3, LLM_MS), tools, qo); } catch {}
   const head = el("div", "fform"); out.appendChild(head); head.append(el("div", "tname", `${who.name}: ${(ch?.tool || tools[0]).name.replace(/_/g, " ")}`));
   await stepForm(ag, who, ch?.tool || tools[0], {q: qo, form: {need: u.need, item: u.item, place: u.place}}, head, {pre: ch?.args || {}});
 }

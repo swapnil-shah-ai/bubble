@@ -31,7 +31,7 @@ function match(f, c) {
   if (c.field === "tatkal" && f.fares) return Object.keys(f.fares).some(k => /tatkal/i.test(k));
   const x = f[c.field]; if (x === undefined) return false;
   const vals = (Array.isArray(c.value) ? c.value : [c.value]);
-  if (c.op === "eq" || c.op === "in") return c.field === "status" ? vals.some(v => statusWord(v) === statusWord(x)) : vals.some(v => lc(v) === lc(x));
+  if (c.op === "eq" || c.op === "in") return c.field === "status" ? vals.some(v => statusWord(v) === statusWord(x)) : vals.some(v => lc(v) === lc(x) || (typeof x === "string" && String(v).length > 2 && lc(x).includes(lc(v))));   // a brand or word inside a name counts
   if (typeof x === "number") return c.op === "lt" ? x < Number(c.value) : x > Number(c.value);
   return c.op === "lt" ? String(x) < String(c.value) : String(x) > String(c.value);   // "HH:MM" compares correctly as text
 }
