@@ -88,6 +88,14 @@ async function landedFor(it, c, pin) {
     d.append(el("br"), ch); c.after(d); d.scrollIntoView({block: "nearest"}); }
   catch (e) { w.textContent = `${it.act.ucp.seller} couldn't price this right now: ${e.message.slice(0, 120)}`; }
 }
+function moreButton(items, from, render = card) {   // the rest of the list, six at a time, in place
+  const d = say(`Showing ${from} of ${items.length}.`, "dim");
+  button(d, `Show ${Math.min(SHOW, items.length - from)} more`, () => { const next = items.slice(from, from + SHOW);
+    for (const it of next) d.parentNode.insertBefore(render(it), d);
+    const shownNow = from + next.length; d.textContent = shownNow < items.length ? "" : `All ${items.length} shown. Narrow it down, like 'under 2000' or 'cheapest'.`;
+    if (shownNow < items.length) { const n = moreButton(items, shownNow, render); d.parentNode.insertBefore(n, d); d.remove(); } });
+  return d;
+}
 function trace(r, L, ms) {
   const bits = L.a2a ? ["understood on this device", `handed "${L.sent}" to ${L.by.replace(" (A2A)", "")}'s agent over A2A`, `it chose how to answer`]
     : [`understood by Bubble's intelligence on this device`, `asked ${L.by}'s agent`];
@@ -127,7 +135,7 @@ function showLive(r, ms) {
   if (L.title) out.appendChild(el("div", "rtitle", L.title));
   if (L.text) say(L.text, "bot");
   for (const it of shown) out.appendChild(card(it));
-  if ((L.items || []).length > SHOW) say(`Showing ${SHOW} of ${L.items.length}. Narrow it down: 'only morning', 'under 5000', 'non-stop', 'fastest'.`, "dim");
+  if ((L.items || []).length > SHOW) moreButton(L.items, SHOW);
   if (L.note) say(L.note, "dim");
   if (L.items?.length) { trace(r, L, ms); if (L.items.length > 1) setTimeout(() => offerBrain(true), 1200); }
   if (lastItems.length > 1) say(L.kind === "property" ? "Say 'open 2' to see one on the listing site." : "Say 'book 2' or 'cheapest' to pick one.", "dim");
@@ -136,7 +144,7 @@ function showLive(r, ms) {
   if (r.form?.need === "food") { const need = AG.forNeed("food").filter(a => a.login && !AG.connected(a));   // the ordering agent, offered where the order would happen
     if (need.length) { const d = say(`Want ${need[0].name}'s own agent to place this order here?\nConnect once. It stays between you and ${need[0].name}.`, "dim");
       for (const a of need.slice(0, 1)) button(d, `Connect ${a.name}`, () => { store.setItem("bubble.afterConnect", lastQ); handle(`connect ${a.name}`); }); } }
-  if (r.form?.need === "shopping") alsoGeneric("shopping-stores", r, "Also on Shop (Shopify stores). Buy opens the store's own checkout with this item in the cart; any India shipping fee is shown on the card. You pay on the store's page.");
+  if (r.form?.need === "shopping") { const d = say("", "dim"); button(d, "Also check international stores (Shop)", () => { d.remove(); alsoGeneric("shopping-stores", r, "International stores on Shop. Buy opens the store's own checkout with this item; tap 'Final price to my pincode' for the delivered total."); }); }
   if (r.form?.need === "flight" && !(L.items || []).length) alsoGeneric("flight-world", r, "Flights from Kiwi.com. Book opens that exact itinerary on Kiwi.com.");
 }
 async function alsoGeneric(need, r, note) {
@@ -388,10 +396,11 @@ async function startBrain(t, quiet = false) {
 
 // ---- v2.3: one turn of the agent. LLM call 1 understands, finder retrieves, LLM call 2 picks the agent, the executors act,
 // LLM call 4 sums up. The harness (plan.js check*) keeps only what the user said; guardrails refuse tricks, money moves and impossible trips.
-let pending = [], askPending = "";   // askPending: Bubble just asked for a missing detail; the next message answers it
+let pending = [], askPending = "", lastPlan = null;   // askPending: Bubble just asked for a missing detail; the next message answers it
 const poolText = () => pool.items.slice(0, 40).map(i => `${i.text} ${i.price || ""}`).join(" ");
 function critic(u, rom, hasPool) {   // a second look: when the model's reading disagrees with plain signs in the message, it is asked once more
   if (!u) return null; const g = S.classify(rom, hasPool, poolText()), pl = IN.findPlaces(rom).places;
+  if (u.kind === "new" && hasPool && /\b(only|sirf|just)\b/i.test(rom) && !pl.length) return "With results on screen, 'only X' narrows them down: this is a followup.";
   if (["ask", "chat"].includes(u.kind) && hasPool && ["followup", "decide", "comfort"].includes(g.kind)) return "The results on screen are what the user means: this is a followup about them.";
   if (u.kind === "ask" && g.need?.strong && u.need !== g.need.need) return `Check the job type: this looks like ${g.need.need}, not ${u.need}.`;
   if (u.kind === "new" && hasPool && g.kind === "followup") return "The message names nothing new; it is about the results on screen (followup), unless it clearly asks for a new job.";
@@ -427,8 +436,13 @@ async function agentInner(qo, rom, prevQ) {
   if (u.kind === "ask") { say(u.say || "Tell me a bit more - where, or from where to where?", "bot"); askPending = qo; return; }
   if (u.kind === "new" && !hasPool && u.need === "other" && !u.item && !u.place && !u.from) { say("There are no results on screen yet. Tell me what you need, like \"bus pune to goa tomorrow\".", "bot"); return; }
   if (u.kind === "decide") { if (hasPool) chat(rom, "decide"); else say("There are no results on screen yet. Search first, then say \"you decide\".", "bot"); return; }
-  if (u.kind === "followup") { if (await think(rom)) return; const rf = R.parse(rom); if (rf) { showRefined(rom, rf); return; } const pick = pickFromLast(rom); if (pick && pick.it.act?.url) { const d = say(`This one: ${pick.it.text} ${pick.it.price || ""}`, "bot"); d.appendChild(el("br")); d.appendChild(link(pick.it.act.label, pick.it.act.url)); return; } chat(rom); return; }
+  if (u.kind === "followup") {
+    const want = rom.replace(/\b(only|sirf|just|wala|wale|wali|show|me|the ones?|from|by|brand)\b/gi, " ").replace(/\s+/g, " ").trim();
+    if (/\b(only|sirf|just)\b/i.test(rom) && want && want.split(" ").every(w => w.length > 2) && !poolText().toLowerCase().includes(want.toLowerCase()) && lastPlan?.item) {   // "the whole truth only": nothing on screen by that name - look for it within what they were browsing
+      say(`None of these are "${want}". Looking for ${want} ${lastPlan.item}…`, "dim"); await handle(`${want} ${lastPlan.item}`, {fresh: true, planned: {...lastPlan, item: `${want} ${lastPlan.item}`}, quiet: true}); return sumUp(qo); }
+    if (await think(rom)) return; const rf = R.parse(rom); if (rf) { showRefined(rom, rf); return; } const pick = pickFromLast(rom); if (pick && pick.it.act?.url) { const d = say(`This one: ${pick.it.text} ${pick.it.price || ""}`, "bot"); d.appendChild(el("br")); d.appendChild(link(pick.it.act.label, pick.it.act.url)); return; } chat(rom); return; }
   // a new job
+  lastPlan = u;
   const can = P.canonical(u), bits = [u.need !== "other" && u.need, u.item, u.from && u.to ? `${u.from} → ${u.to}` : u.from || u.to, u.place, u.date, u.budget && "under ₹" + u.budget.toLocaleString("en-IN")].filter(Boolean);
   say(`Understood: ${bits.join(" · ") || u.search} (${(ms / 1000).toFixed(1)} s on this device)`, "dim");
   const cands = (BUILTIN[u.need] || []).map(id => AG.AGENTS.find(a => a.id === id)).filter(a => a && AG.usable(a)).map(a => ({id: a.id, name: a.name, does: a.does.join(", ") + (a.login ? " (after you sign in)" : ""), builtin: true}));
@@ -439,7 +453,7 @@ async function agentInner(qo, rom, prevQ) {
     if (b && BUILTIN[u.need]?.includes(b.id)) continue;   // the same company Bubble already drives fully: offer it once, as the built-in
     if (b && !cands.some(c => c.id === b.id) && b.does.some(d => d.startsWith(u.need))) { cands.push({id: b.id, name: b.name, does: b.does.join(", "), builtin: true}); continue; }
     if (!bh.has(hh)) cands.push({id: "f" + cands.length, name: nice(x.n) || host(x.u), does: x.d, x}); }
-  let pick = cands[0]?.builtin && cands.length === 1 ? cands[0].id : null;
+  let pick = cands[0]?.builtin ? cands[0].id : null;   // the LLM already named the job; where Bubble has a company agent for it, no second call (faster on phones)
   if (cands.length && !pick) try { pick = P.check2(await L.propose(P.SYS2, P.user2(u, cands), P.PRE2, 30000), cands); } catch {}
   if (!cands.length || pick === "none" || !pick) {
     if (cands.length && !pick) pick = cands[0].id;   // the model gave no valid answer: the first candidate, which the user still confirms
@@ -620,7 +634,7 @@ function showStep(ag, who, raw, ctx, t, after) {
   if (useful) { const all = FD.shapeAll ? FD.shapeAll(raw) : res.items; setPool(all, render, `${who.name} results`, who.name);
     active = {form: null, items: all.slice(0, SHOW).map(it => ({...it, go: () => { const nx = it.raw ? B.nextTools(tools, json, it.raw) : []; if (nx.length && !it.act) stepForm(ag, who, nx[0], {...ctx, carry: {...B.carryFrom(json, it.raw), ...partyCarry(ctx, json)}}, null); else if (it.act?.url) window.open(it.act.url, "_blank"); }}))};
     for (const it of all.slice(0, SHOW)) out.appendChild(render(it)); lastItems = all.slice(0, SHOW).filter(x => x.act || x.raw);
-    if (all.length > SHOW) say(`Showing ${SHOW} of ${all.length}. Narrow it down: 'only morning', 'under 5000', 'cheapest'.`, "dim"); }
+    if (all.length > SHOW) moreButton(all, SHOW, render); }
   const sum = useful ? "" : (nb && !nb.options.length ? nb.visible.replace(/\*\*/g, "").replace(/`/g, "").replace(/^\|[:\- |]+\|$/gm, "").replace(/^\|\s*|\s*\|$/gm, "").replace(/\s*\|\s*/g, "  ") : summary(json) || res.text); if (sum) say(sum, "bot");
   for (const r of (nb?.ready || []).filter(r => r.body)) { const d = el("details", "ready"); d.append(el("summary", "", r.title || "More"), el("div", "line bot", r.body.replace(/\*\*/g, ""))); out.appendChild(d); }
   const keep = Object.fromEntries(Object.entries(ctx.args || {}).filter(([k]) => !/^(dry_run|confirmed|channel)$/.test(k)));

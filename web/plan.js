@@ -21,11 +21,12 @@ Examples:
 "kal pune se goa bus" -> {"kind":"new","need":"bus","item":"","from":"pune","to":"goa","place":"","date":"tomorrow","budget":0,"search":"intercity bus booking","say":""}
 "mumbai to ahmedabad train tomorrow" -> {"kind":"new","need":"train","item":"","from":"mumbai","to":"ahmedabad","place":"","date":"tomorrow","budget":0,"search":"train tickets india","say":""}
 "मुझे इंदौर में बिरयानी चाहिए" -> {"kind":"new","need":"food","item":"biryani","from":"","to":"","place":"indore","date":"","budget":0,"search":"restaurant dishes","say":""}
-"white sneakers under 8000" -> {"kind":"new","need":"shopping","item":"white sneakers","from":"","to":"","place":"","date":"","budget":8000,"search":"product prices india","say":""}
 "2 bhk on rent in andheri west under 70k" -> {"kind":"new","need":"rent","item":"2 bhk","from":"","to":"","place":"andheri west","date":"","budget":70000,"search":"homes on rent","say":""}
+"white sneakers under 8000" -> {"kind":"new","need":"shopping","item":"white sneakers","from":"","to":"","place":"","date":"","budget":8000,"search":"product prices india","say":""}
 Results on screen are trains. "only 3A" -> {"kind":"followup","need":"other","item":"","from":"","to":"","place":"","date":"","budget":0,"search":"","say":""}
-Results on screen are buses. "sasta wala" -> {"kind":"followup","need":"other","item":"","from":"","to":"","place":"","date":"","budget":0,"search":"","say":""}
+Results on screen are whey proteins. "the whole truth only" -> {"kind":"followup","need":"other","item":"","from":"","to":"","place":"","date":"","budget":0,"search":"","say":""}
 Results on screen are flights. "you choose" -> {"kind":"decide","need":"other","item":"","from":"","to":"","place":"","date":"","budget":0,"search":"","say":""}
+Results on screen are buses. "sasta wala" -> {"kind":"followup","need":"other","item":"","from":"","to":"","place":"","date":"","budget":0,"search":"","say":""}
 "train" -> {"kind":"ask","need":"train","item":"","from":"","to":"","place":"","date":"","budget":0,"search":"train tickets","say":"Where from and to? Like train pune to goa tomorrow."}
 "what's the news today" -> {"kind":"chat","need":"other","item":"","from":"","to":"","place":"","date":"","budget":0,"search":"","say":"Bubble doesn't read the news yet. It gets jobs done: travel, food, shopping and homes."}
 "hi" -> {"kind":"chat","need":"other","item":"","from":"","to":"","place":"","date":"","budget":0,"search":"","say":"Hi! What do you need?"}
