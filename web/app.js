@@ -178,7 +178,7 @@ async function loadEars(silent) {
 function offerDownload() {
   if (ears || pref.get("bubble.offered")) return; pref.set("bubble.offered", true);
   if (BR.device().inApp || !navigator.gpu && BR.device().mobile) return;   // in-app browsers and phones without GPU access stay light
-  const d = say("Bubble can understand you better with a one-time 0.3 GB download. It stays on this phone. Best on Wi-Fi.", "dim");
+  const d = say("Bubble can find the right company agent faster with an extra 0.3 GB download. It stays on this phone. Best on Wi-Fi.", "dim");
   button(d, "Download 0.3 GB", async () => { d.remove(); try { await loadEars(); } catch {} });
 }
 
@@ -712,12 +712,14 @@ const WHY = `<h2>Why Bubble</h2>
 <p>Today every task means opening a different app. Bubble is the opposite: one personal agent that understands what you want, then asks the companies' own agents - over open standards (MCP and A2A) - and brings the answers back to you.</p>
 <p>Bubble runs on your device. Understanding and memory stay here; each company sees only the request it needs. No account, no server storing your data.</p>
 <h3>How a request flows</h3>
-<div class="flow">You type ─▶ Bubble on your device
-           ├ guard (money, unsafe asks)
-           ├ understand (small on-device model + code)
-           ├ remember (only on this device)
-           └ route ─▶ the company's agent (MCP / A2A)
-                         └ live results ─▶ checked, junk removed ─▶ you tap to finish</div>
+<div class="flow">You type (any language) ─▶ Bubble on your device
+           ├ guard (tricks, money, impossible trips)
+           ├ LLM: understands what you want
+           ├ harness: keeps only what you said
+           ├ finder: searches the agent list
+           ├ LLM: picks the company's agent (and its tool)
+           └ the company's agent (MCP / A2A) ─▶ live results
+                 └ your Confirm before anything is sent ─▶ LLM: one-line summary</div>
 <h3>Which companies' agents Bubble can talk to today</h3>
 <table class="map">
 ${AGTABLE}
@@ -727,7 +729,7 @@ ${AGTABLE}
 <li>Open standards don't mean open access. Who an agent can call is decided by partnerships, not code.</li>
 <li>The open agents are mid-sized players hungry for demand; market leaders gate theirs.</li>
 <li>Showing information isn't enough - people judge by the finished job.</li>
-<li>Not everything needs a big model: code handles dates, money and places; a small on-device model handles meaning.</li>
+<li>An agent needs an LLM deciding every step; code is its harness - it checks the LLM's work and enforces the rules.</li>
 <li>Guardrails, memory, routing and prompts work best as separate blocks - easier to test, cheaper to run.</li>
 <li>Conversation memory, habits and things you tell it are three different memories, and each needs your control.</li>
 </ul>
