@@ -232,9 +232,9 @@ async function dishes(f, q, opts) {
   if (!(r.results || []).length && args.locality) { delete args.locality; r = await ag.call("search_dishes", args); }
   const seen = {}, items = [];
   for (const d of r.results || []) { if ((seen[d.rid] = (seen[d.rid] || 0) + 1) > 2) continue;
-    items.push({text: `${d.name} · ${d.r_name}, ${d.locality}`, price: rupee(d.price), veg: d.veg, act: {label: "Order", url: `https://www.swiggy.com/search?query=${encodeURIComponent(d.r_name)}`, menu: d.restaurant_url}}); if (items.length >= 30) break; }
+    items.push({text: `${d.name} · ${d.r_name}, ${d.locality}`, price: rupee(d.price), veg: d.veg, act: {label: "Menu", url: d.restaurant_url ? d.restaurant_url.replace(/\/$/, "") + "/menu" : "https://indiarestros.com/"}}); if (items.length >= 30) break; }
   return {stats: {checked: (r.results || []).length}, by: "IndiaRestros", title: `${want} near ${place ? city(place) : "you"} - real menu prices (IndiaRestros)`, items,
-    note: items.length ? "Prices are from the restaurants' own menus. Order opens that restaurant on Swiggy, where you pay." : ""};
+    note: items.length ? "Prices are from the restaurants' own menus. Menu opens that restaurant's full menu, with the ways it takes orders. Bubble can't place a food order yet: no food app lets outside agents order." : ""};
 }
 
 // tables to book (no login): dine-in places from IndiaRestros, each bookable through IndiaRestros' own booking tool

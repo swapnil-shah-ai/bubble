@@ -121,7 +121,7 @@ export const PRE4 = '{"say":"';
 export const user4 = (q, items) => `User asked: ${q}\nResults:\n${items.slice(0, 6).map((it, i) => `${i + 1}. ${String(it.text).slice(0, 140)}${it.price ? " | " + it.price : ""}`).join("\n")}`;
 export function check4(raw, items) {
   const p = parse(raw); const s = String(p?.say || "").trim(); if (!s || s.length > 220) return null;
-  if (/^(book|buy|order|pick|choose|select|go for|try|grab|get)\b/i.test(s)) return null;   // a reply describes; it never tells the user what to do
+  if (/^(book|buy|order|pick|choose|select|go for|try|grab|get)\b|\b(you (can|could|should|may|might) (order|book|buy|get|pick|try|go)|i (would|'d) (pick|book|order|go))\b/i.test(s)) return null;   // a reply describes; it never tells the user what to do
   const facts = items.map(it => `${it.text} ${it.price || ""}`).join(" ").replace(/,/g, "");
   for (const n of s.replace(/,/g, "").match(/\d+(\.\d+)?/g) || []) if (!facts.includes(n)) return null;
   return s;

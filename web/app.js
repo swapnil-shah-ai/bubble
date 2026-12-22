@@ -138,7 +138,7 @@ function showLive(r, ms) {
   if ((L.items || []).length > SHOW) moreButton(L.items, SHOW);
   if (L.note) say(L.note, "dim");
   if (L.items?.length) { trace(r, L, ms); if (L.items.length > 1) setTimeout(() => offerBrain(true), 1200); }
-  if (lastItems.length > 1) say(L.kind === "property" ? "Say 'open 2' to see one on the listing site." : "Say 'book 2' or 'cheapest' to pick one.", "dim");
+  if (lastItems.length > 1) say(L.kind === "property" ? "Say 'open 2' to see one on the listing site." : lastItems.every(x => /menu/i.test(x.act?.label || "")) ? "Say 'open 2' or 'cheapest' to pick one." : "Say 'book 2' or 'cheapest' to pick one.", "dim");
   lastKind = L.kind || "";
   scroll();
   if (r.form?.need === "food") { const need = AG.forNeed("food").filter(a => a.login && !AG.connected(a));   // the ordering agent, offered where the order would happen
@@ -192,6 +192,13 @@ function offerDownload() {
 
 // The agent's own lists ("where will you board?") become choices for the matching field: show the time, send the stop's name.
 function readyLists(fs, ready = []) {
+  for (const f of fs) if (!f.en && f.ty === "array" && /seat|berth/i.test(f.k)) {   // the agent's own list of free seats ("Rs 419: 39, 40") becomes the choice; nothing typed from memory
+    const opts = []; for (const r of ready) for (const line of (r.list?.length ? r.list : String(r.body || "").split("\n"))) { const m = String(line).replace(/\*\*/g, "").replace(/^\s*\|\s*|\s*\|\s*$/g, "").match(/^\s*(?:Rs\.?|₹)\s*([\d,]+)\s*[:|]\s*([\w() ]+(?:\s*,\s*[\w() ]+)*)\s*$/i);
+      if (m) for (const s of m[2].split(/\s*,\s*/)) { const id = s.replace(/\s*\((W|M)\)\s*$/i, "").trim(); if (id && !opts.some(o => o.v === id)) opts.push({v: id, l: `${s.trim()} · ₹${m[1]}`}); }
+      const g = String(line).match(/\b(women|men|ladies|gents)\s+only\s*:\s*(.+)$/i);   // seats kept for women or men: "8, 12 (₹576)"
+      if (g) { let price = ""; for (const s of g[2].split(/\s*,\s*/).reverse()) { const pm = s.match(/^\s*([\w]+)\s*(?:\((?:Rs\.?|₹)\s*([\d,]+)\))?/i); if (!pm) continue; if (pm[2]) price = pm[2];
+        if (!opts.some(o => o.v === pm[1])) opts.push({v: pm[1], l: `${pm[1]} · ${g[1].toLowerCase()} only${price ? " · ₹" + price : ""}`}); } } }
+    if (opts.length) { f.en = opts.map(o => o.v); f.lab = opts.map(o => o.l); f.multi = true; } }
   for (const f of fs) if (!f.en && f.ty === "string") { const kw = f.k.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().replace(/point|_/g, " ").trim().split(/\s+/)[0];
     const b = kw.length > 3 && ready.find(r => r.list.length && new RegExp(kw.slice(0, 4), "i").test(r.when + " " + r.title));
     if (b) { f.lab = b.list; f.en = b.list.map(x => x.replace(/^\s*\d{1,2}[:.]\d{2}\s*(?:am|pm)?\s*[·|-]\s*/i, "").trim()); } }
@@ -390,7 +397,7 @@ async function requireBrain() {
   if (/MSIE|Trident/.test(navigator.userAgent || "")) { blockScreen("browser"); return; }   // in-app browsers (WhatsApp...) are judged by what they can run, below
   const was = L.wasOn(), all = [...L.TIERS, ...L.CPU_TIERS], t = (was && all.find(x => x.id === was)) || await L.choose();
   if (!t) { blockScreen(d.inApp ? "browser" : "device"); return; }
-  if (was) { startBrain(t, true).then(() => L.ready() && runPending()); return; }
+  if (was && await L.present(t)) { startBrain(t, true).then(() => L.ready() && runPending()); return; }
   const dev = d.mobile ? "phone" : "device", box = say(`Bubble is an AI agent that thinks on this ${dev}. First it needs its intelligence - a one-time download, kept on this ${dev}, never sent anywhere.\nPicked for this ${dev}: ${why(t)}\nYou can type your first request now; Bubble does it the moment it's ready. Best on Wi-Fi.`, "bot");
   button(box, `Get Bubble's intelligence (${t.size})`, () => { box.querySelector("button")?.remove(); demo(); startBrain(t).then(() => L.ready() && runPending()); });
 }
@@ -427,7 +434,7 @@ function critic(u, rom, hasPool) {   // a second look: when the model's reading 
   if (["bus", "train", "flight"].includes(u.need) && ["new", "ask"].includes(u.kind) && (!u.from || !u.to) && pl.length >= 2) return `The message names two places (${pl.map(x => x.name).join(", ")}): fill from and to in the order the user meant.`;
   return null;
 }
-const BUILTIN = {bus: ["abhibus", "paytm"], train: ["yaanmitra"], flight: ["paytm", "kiwi"], food: ["indiarestros", "zomato"], cake: ["indiarestros"], shopping: ["cheapest", "shop"], rent: ["squareyards"]};
+const BUILTIN = {bus: ["abhibus", "paytm"], train: ["yaanmitra"], flight: ["paytm", "kiwi"], food: ["indiarestros"], cake: ["indiarestros"], shopping: ["cheapest", "shop"], rent: ["squareyards"]};
 async function agentTurn(qo, rom, prevQ) {
   const g = S.classify(rom, pool.items.length > 0);   // guardrails only: these never reach a company or the model's judgment
   if (g.kind === "impossible" || g.kind === "refuse") { declineSay(qo, g); return; }
@@ -546,14 +553,14 @@ function resultButtons(raw, who) {
 const HIDE = /^(agent_?name|agent|client|source|utm\w*|dry_run|idempotency_key|terms_accepted_at|user_agent|confirmed|user_confirmed|channel|sign_?in)$/i;
 const emb = async s => { if (slowEars >= 2) throw new Error("slow"); return (await within(ears.createEmbedding({input: s}), 4000)).data[0].embedding; };
 function inputFor(f, v) {
-  let inp; if (f.en) { inp = el("select"); if (!f.req || v == null) { const o0 = el("option", "", f.req ? "Choose…" : "Any"); o0.value = ""; inp.appendChild(o0); } f.en.forEach((z, i) => { const o = el("option", "", String(f.lab?.[i] ?? z)); o.value = z; inp.appendChild(o); }); }
+  let inp; if (f.en) { inp = el("select"); if (f.multi) inp.multiple = true; if (!f.req || v == null) { const o0 = el("option", "", f.req ? "Choose…" : "Any"); o0.value = ""; inp.appendChild(o0); } f.en.forEach((z, i) => { const o = el("option", "", String(f.lab?.[i] ?? z)); o.value = z; inp.appendChild(o); }); }
   else if (f.ty === "boolean") { inp = el("input"); inp.type = "checkbox"; }
   else { inp = el("input"); inp.type = /email/i.test(f.k) ? "email" : /phone|mobile|whatsapp/i.test(f.k) ? "tel" : /YYYY-MM-DD/.test(f.desc) || /(^|_)date$/i.test(f.k) ? "date" : f.ty === "integer" || f.ty === "number" ? "number" : "text"; inp.placeholder = String(f.p.default ?? f.p.examples?.[0] ?? ""); }
-  if (v != null) { if (inp.type === "checkbox") inp.checked = !!v; else inp.value = Array.isArray(v) ? v.join(", ") : v; }
+  if (v != null) { if (inp.type === "checkbox") inp.checked = !!v; else if (inp.multiple) { const want = (Array.isArray(v) ? v : String(v).split(",")).map(z => String(z).trim()); for (const o of inp.options) o.selected = want.includes(o.value); } else inp.value = Array.isArray(v) ? v.join(", ") : v; }
   inp.dataset.t = f.ty; return inp;
 }
 const human = k => String(k).replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/_/g, " ").toLowerCase();
-const label = f => `${human(f.k)}${f.req ? " *" : ""}${f.desc && !PERSONAL.test(f.k) ? " - " + f.desc.slice(0, 90) : ""}`;
+const label = f => { const d = (f.desc || "").replace(/[,;(]?\s*(e\.g\.?|eg|for example|such as)\b.*$/i, "").trim(); return `${human(f.k)}${f.req ? " *" : ""}${d && !f.en && !PERSONAL.test(f.k) && !/\b(the )?user\b/i.test(d) ? " - " + d.slice(0, 90) : ""}`; };   // a choice list needs no explanation; agent-speak ("the user said") is never shown
 function drawFields(box, fs, pre) {
   for (const f of fs) {
     if (B.isId(f.k) && pre[f.k] != null) { const h = el("input"); h.type = "hidden"; h.value = pre[f.k]; h.dataset.k = f.k; h.dataset.t = f.ty; box.append(h); continue; }
@@ -565,7 +572,7 @@ function drawFields(box, fs, pre) {
 function collect(box, fs) {
   const args = {};
   for (const i of box.querySelectorAll("input,select")) { const k = i.dataset.k; if (!k) continue;
-    let v; if (i.type === "checkbox") { if (!i.checked) continue; v = true; } else { v = i.value.trim(); if (v === "") continue; v = i.dataset.t === "integer" || i.dataset.t === "number" ? Number(v) : i.dataset.t === "array" ? v.split(",").map(z => z.trim()).filter(Boolean) : v; }
+    let v; if (i.type === "checkbox") { if (!i.checked) continue; v = true; } else if (i.multiple) { v = [...i.selectedOptions].map(o => o.value).filter(Boolean); if (!v.length) continue; } else { v = i.value.trim(); if (v === "") continue; v = i.dataset.t === "integer" || i.dataset.t === "number" ? Number(v) : i.dataset.t === "array" ? v.split(",").map(z => z.trim()).filter(Boolean) : v; }
     const path = k.split("."); if (path.length === 3) { const arr = args[path[0]] = args[path[0]] || []; (arr[+path[1]] = arr[+path[1]] || {})[path[2]] = v; } else args[k] = v; }
   const missing = [];
   for (const f of fs) { if (f.req && args[f.k] == null) missing.push(f.k.replace(/_/g, " "));
@@ -587,7 +594,9 @@ async function stepForm(ag, who, t, ctx, after, opt = {}) {
   const fields = el("div"); box.append(fields); drawFields(fields, main, pre);
   active = {form: {box, fs, act, redo: values => { const {args} = collect(box, fs); box.remove(); return stepForm(ag, who, t, ctx, after, {...opt, pre: {...args, ...values}, form: true, said: values}); }}, items: null};
   if (pendingWords && fs.some(f => PERSONAL.test(f.k) || f.sub?.some(x => PERSONAL.test(x.k)))) { const w0 = pendingWords; pendingWords = ""; const leaf = []; fs.forEach(f => leaf.push(f)); const v = SP.fillFromWords(leaf, w0); if (Object.keys(v).length) setTimeout(() => active.form?.redo(v), 0); }
-  if (extra.length) { const more = el("details", "more"); more.append(el("summary", "", "More options")); const mx = el("div"); more.append(mx); drawFields(mx, extra, pre); fields.append(more); }
+  const cont = Object.keys(ctx.carry || {}).length > 0;
+  if (cont) { for (const f of extra) if (pre[f.k] != null && pre[f.k] !== "" && typeof pre[f.k] !== "object") { const h = el("input"); h.type = "hidden"; h.value = pre[f.k]; h.dataset.k = f.k; h.dataset.t = f.ty; fields.append(h); } }
+  else if (extra.length) { const more = el("details", "more"); more.append(el("summary", "", "More options")); const mx = el("div"); more.append(mx); drawFields(mx, extra, pre); fields.append(more); }
   const personal = fs.some(f => PERSONAL.test(f.k) || f.sub?.some(s => PERSONAL.test(s.k)));
   let cb; if (personal) { const keep = el("label", "keep"); cb = el("input"); cb.type = "checkbox"; cb.checked = !!contact.get().name; keep.append(cb, document.createTextNode(" Remember my name, phone and email on this device only")); box.append(keep); }
   const row = el("div", "row"); box.append(row);
@@ -601,7 +610,9 @@ async function stepForm(ag, who, t, ctx, after, opt = {}) {
     if (active.form?.box === box) active.form = null;   // this form is answered; words now go to whatever comes next
     const w = say(`${act ? "Sending to" : "Asking"} ${who.name}…`, "dim"), t0 = performance.now();
     try { const raw = await send(args); w.remove();
-      if (/^ERROR:/.test(raw)) { say(`${who.name} said: ${raw.slice(7, 300)}`, "err"); return; }
+      const retry = () => { const d = say("", "dim"); button(d, "Edit and try again", () => { d.remove(); stepForm(ag, who, t, ctx, null, {...opt, pre: args, form: true}); }); };
+      if (/^ERROR:/.test(raw)) { say(`${who.name} said: ${raw.slice(7, 300)}`, "err"); if (act) retry(); return; }
+      if (act && !/https?:\/\//.test(raw)) setTimeout(retry, 0);   // nothing to pay or open came back: the details stay, ready to fix
       if (opt.done) { opt.done(raw); resultButtons(raw, who.name); } else showStep(ag, who, raw, {...ctx, args}, t, box);
       say(`How Bubble did this: understood on this device · ${act ? "you filled and confirmed the form here · sent once" : "asked"} ${who.name}'s own agent, tool "${t.name}" · ${((performance.now() - t0) / 1000).toFixed(1)} s · nothing stored on Bubble's servers`, "trace");
     } catch (e) { w.textContent = `${who.name}'s agent didn't answer (${e.message.slice(0, 80)}).${act ? " Nothing was sent twice - try again." : ""}`; }
@@ -646,10 +657,16 @@ function showStep(ag, who, raw, ctx, t, after) {
     active = {form: null, items: all.slice(0, SHOW).map(it => ({...it, go: () => { const nx = it.raw ? B.nextTools(tools, json, it.raw) : []; if (nx.length && !it.act) stepForm(ag, who, nx[0], {...ctx, carry: {...B.carryFrom(json, it.raw), ...partyCarry(ctx, json)}}, null); else if (it.act?.url) window.open(it.act.url, "_blank"); }}))};
     for (const it of all.slice(0, SHOW)) out.appendChild(render(it)); lastItems = all.slice(0, SHOW).filter(x => x.act || x.raw);
     if (all.length > SHOW) moreButton(all, SHOW, render); }
-  const sum = useful ? "" : (nb && !nb.options.length ? nb.visible.replace(/\*\*/g, "").replace(/`/g, "").replace(/^\|[:\- |]+\|$/gm, "").replace(/^\|\s*|\s*\|$/gm, "").replace(/\s*\|\s*/g, "  ") : summary(json) || res.text); if (sum) say(sum, "bot");
+  const sum = useful ? "" : (nb && !nb.options.length ? nb.visible.replace(/\*\*/g, "").replace(/`/g, "").replace(/^\|[:\- |]+\|$/gm, "").replace(/^\|\s*|\s*\|$/gm, "").replace(/\s*\|\s*/g, "  ") : summary(json) || res.text);
+  if (sum) { const links = []; const txt = String(sum).replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (m, l, u) => { links.push([l, u]); return l; })   // an agent's text answer: readable words, its links as buttons
+      .replace(/^#{1,6}\s*/gm, "").replace(/(^|\s)_([^_\n]+)_(?=\s|$)/g, "$1$2").replace(/^\s*[-*]\s+/gm, "· ");
+    say(txt.replace(/\n{3,}/g, "\n\n").trim(), "bot");
+    if (links.length) { const d = el("div", "line"); for (const [l, u] of links.slice(0, 3)) d.appendChild(link(l.replace(/\s*↗$/, ""), u)); out.appendChild(d); } }
   for (const r of (nb?.ready || []).filter(r => r.body)) { const d = el("details", "ready"); d.append(el("summary", "", r.title || "More"), el("div", "line bot", r.body.replace(/\*\*/g, ""))); out.appendChild(d); }
   const keep = Object.fromEntries(Object.entries(ctx.args || {}).filter(([k]) => !/^(dry_run|confirmed|channel)$/.test(k)));
-  const nxt = useful && res.items.every(i => i.act) ? [] : B.nextTools(tools, json, null, true, nb?.next || "").filter(x => x.name !== t.name && !(nb?.options.length)).slice(0, 2);
+  let nxt = useful && res.items.every(i => i.act) ? [] : B.nextTools(tools, json, null, true, nb?.next || "").filter(x => x.name !== t.name && !(nb?.options.length));
+  const req = n => B.fieldsOf(n.inputSchema).filter(f => f.req).map(f => f.k), checks = nxt.filter(n => FD.kind(n) !== "act");
+  nxt = nxt.filter(n => FD.kind(n) !== "act" || !checks.some(c => req(c).length && req(c).every(k => req(n).includes(k)))).slice(0, 2);   // never hold or book before the agent's own check
   if (nxt.length) { const d = say("Next:", "dim");
     active.next = nxt.map(n => ({t: n, fs: readyLists(B.fieldsOf(n.inputSchema).filter(f => !HIDE.test(f.k)), ctx.ready), open: pre => stepForm(ag, who, n, {...ctx, party: partyCarry(ctx, json).adults, carry: {...B.carryFrom(json), ...keep, ...partyCarry(ctx, json)}}, d, {pre, said: pre})}));
     for (const n of nxt) button(d, `${FD.kind(n) === "act" ? "✋ " : ""}${n.title || n.name.replace(/_/g, " ")}`, () => stepForm(ag, who, n, {...ctx, party: partyCarry(ctx, json).adults, carry: {...B.carryFrom(json), ...keep, ...partyCarry(ctx, json)}}, d)); }   // what the person chose wins over the agent's internal codes

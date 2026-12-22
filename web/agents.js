@@ -5,7 +5,7 @@ import { MCP } from "./bubble.js";
 const HERE = () => (typeof location !== "undefined" ? location.origin : "http://localhost:8770");
 const LOCAL = () => /^http:\/\/(localhost|127\.0\.0\.1)/.test(HERE());
 export const AGENTS = [
-  {id: "zomato", name: "Zomato", url: "https://mcp-server.zomato.com/mcp", does: ["food"], login: true},          // 20 Dec 2026: Zomato accepts Bubble's web address; sign-in on Zomato's own page
+  {id: "zomato", name: "Zomato", url: "https://mcp-server.zomato.com/mcp", does: ["food"], login: true, localOnly: true},          // 22 Dec 2026: Zomato refuses at sign-in ("limited to approved apps"); was: accepts Bubble's web address; sign-in on Zomato's own page
   {id: "swiggy", name: "Swiggy", url: "https://mcp.swiggy.com/food", does: ["food"], login: true, localOnly: true},          // live site waits for Swiggy's approval
   {id: "instamart", name: "Swiggy Instamart", url: "https://mcp.swiggy.com/im", does: ["grocery"], login: true, localOnly: true, authAs: "swiggy"},
   {id: "abhibus", name: "AbhiBus", url: "https://www.abhibus.com/mcp", does: ["bus"], login: false, generic: true},   // open; finishes the booking (seats held, pay on AbhiBus)

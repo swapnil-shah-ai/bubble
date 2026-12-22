@@ -49,6 +49,7 @@ export function nextTools(tools, result, picked, wantAct = true, hint = "") {
   return tools.filter(t => ["read", "act"].includes(FD.kind(t))).map(t => {
     let ids = fieldsOf(t.inputSchema).filter(f => f.req && isId(f.k));
     if (!ids.length) ids = fieldsOf(t.inputSchema).filter(f => /ref$|^ref|token|session/i.test(f.k) && carried(f, picked ? carryFrom(null, picked) : carry) != null);   // the answer's (or item's) own reference, even if optional
+    if (!ids.length && text.includes(t.name)) ids = fieldsOf(t.inputSchema).filter(f => isId(f.k) && carried(f, carry) != null);   // the agent's own NEXT names this tool and its IDs are in hand ("get_ticket_status with orderId")
     if (!ids.length || !ids.every(f => carried(f, carry) != null)) return null;
     if (picked && !ids.some(f => carried(f, carryFrom(null, picked)) != null)) return null;   // an item's next step must use something of that item
     let s = ids.length + (text.includes(t.name) ? 5 : 0) + (FD.kind(t) === "act" ? (wantAct ? 2 : -2) : 0) - (/cancel/i.test(t.name) ? 6 : 0);

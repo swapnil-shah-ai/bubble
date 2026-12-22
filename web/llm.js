@@ -80,5 +80,10 @@ export async function remove(s) {
   if (store.get("bubble.llm.on") === s.tier.id) store.set("bubble.llm.on", null);
 }
 export const wasOn = () => store.get("bubble.llm.on");
+// Is the model really kept on this device? The saved note alone is not proof (clearing site data can leave one without the other). In doubt: no, so Bubble asks before any download.
+export async function present(t) {
+  try { if (!t.cpu) return (await stored()).some(s => s.tier.id === t.id);
+    const e = await navigator.storage?.estimate?.(); return !!e && e.usage >= 0.7 * (t.mb || 500) * 1e6; } catch { return false; }
+}
 // tests only: plug in a stand-in engine with the same generate() shape
 export function _useEngine(e, t = TIERS[2]) { engine = e; tier = t; }

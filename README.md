@@ -1,6 +1,6 @@
 # Bubble : a personal agent that lives on your device
 
-**Read the full thesis as a PDF : [Bubble thesis.pdf](Bubble%20thesis.pdf)** (26 pages, updated 21 Dec 2026, v2.3.3) · **What changed in each version : [CHANGELOG.md](CHANGELOG.md)**
+**Read the full thesis as a PDF : [Bubble thesis.pdf](Bubble%20thesis.pdf)** (28 pages, updated 22 Dec 2026, v2.3.4) · **What changed in each version : [CHANGELOG.md](CHANGELOG.md)**
 
 Swapnil Shah · December 2026 · Live at [bubble.connectswapnil.workers.dev](https://bubble.connectswapnil.workers.dev)
 
@@ -11,9 +11,9 @@ Bubble is a personal agent that runs on your own phone or laptop. You say what y
 
 The bet is simple. Every company will soon publish an agent for its service, the way every company once published a website. People will not want to talk to forty company agents. They will want one agent of their own that talks to all of them for them, remembers them and works only for them. Bubble is that agent, built so that it needs no server of its own to think.
 
-**What exists today :** a public version at [bubble.connectswapnil.workers.dev](https://bubble.connectswapnil.workers.dev), v2.3.3 beta. An on-device LLM reads every message, in English, Hinglish or Indian scripts, and decides what to do. Bubble returns live buses, trains, flights, product prices, restaurant dishes and homes to rent or buy from companies' own agents, and takes follow-ups on any answer ("sasta wala", "only 3A", "you decide"). It finishes some jobs in the conversation: a bus with AbhiBus up to seats held and a payment link, a restaurant table through IndiaRestros, a flight through FareEagle, and a store’s delivered price to your pincode through Shop. Your details go out only after you confirm them on your device. For anything else it finds an open Indian agent and runs that agent's own tools.
+**What exists today :** a public version at [bubble.connectswapnil.workers.dev](https://bubble.connectswapnil.workers.dev), v2.3.4 beta. An on-device LLM reads every message, in English, Hinglish or Indian scripts, and decides what to do. Bubble returns live buses, trains, flights, product prices, restaurant dishes and homes to rent or buy from companies' own agents, and takes follow-ups on any answer ("sasta wala", "only 3A", "you decide"). It finishes a bus booking with AbhiBus in the conversation: you choose from the free seats, AbhiBus checks the fare, then holds the seats and gives a payment link, and the ticket status can be checked after paying (tested end to end on the live site, 22 Dec 2026). It also gives a store’s delivered price to your pincode through Shop. Table requests through IndiaRestros and flight bookings through FareEagle were built in 2.0 and have not been re-tested end to end since. Your details go out only after you confirm them on your device. For anything else it finds an open Indian agent and runs that agent's own tools.
 
-**What does not exist yet :** Bubble never takes payment: a booking ends on the company’s own page to pay. Swiggy and Cleartrip admit only apps they have approved. Zomato can be connected by signing in on Zomato’s own page, but an order through it has not been tested end to end. A new request takes about 10 to 15 seconds on an iPhone, because the LLM is called several times. That is the gap this document is honest about.
+**What does not exist yet :** Bubble never takes payment: a booking ends on the company’s own page to pay. Zomato, Swiggy and Cleartrip admit only apps they have approved, so no food order can be placed through an agent yet; Bubble shows real dish prices and opens the restaurant’s own menu. A new request takes about 10 to 15 seconds on an iPhone, because the LLM is called several times. That is the gap this document is honest about.
 
 **Who built it :** Swapnil Shah, as a working experiment, with Claude writing the code. This document lays out the thesis, the architecture, every file, the evidence and the commercial model so that anyone can test it and push back.
 
@@ -77,13 +77,13 @@ From v2 beta, Bubble finishes a task in the conversation wherever a company’s 
 
 The first is bus booking with AbhiBus, across India, private operators and state RTC buses. You ask for a bus, pick one, choose seats and stops, give names and a number, and see a Review screen with every detail that goes only to AbhiBus. Seats are held and the payment link comes back only after you tap Confirm. You pay on AbhiBus.
 
-Every step runs on the company’s own MCP tools, with no company-specific code. The same generic runtime reads any agent’s tools, turns its lists into choices, carries your choices into the next step and stops at Review. It was run across all 203 open agents in Bubble’s index: 114 answer with nothing to fill, and 23 of 26 that can complete a task reach Review and Confirm.
+Every step runs on the company’s own MCP tools, with no company-specific code. The same generic runtime reads any agent’s tools, turns its lists into choices, carries your choices into the next step and stops at Review. It was run across all 203 open agents in Bubble’s index: 114 answer with nothing to fill, and 23 of 26 that can complete a task reached Review and Confirm in the 2.0 run. That run did not catch the AbhiBus seat and bus-reference faults fixed in 2.3.4, and it has not been re-run since.
 
 You can answer each step in your own words. A choice from the agent’s own list (a seat, a stop) is matched to your words by code; free-form details such as names and ages are filled by the on-device LLM, and code keeps only values you actually said. Moving the list matching to the LLM too is open work.
 
 The rules are fixed in code. Creating or reserving something needs your Confirm. Paying, moving money, deleting and creating accounts never run. Sign-in, when a company requires it, happens on that company’s own page, stays between you and the company, and Bubble opens no session and stores nothing.
 
-Zomato can be connected this way, by signing in on Zomato’s own page; an order through it is not yet tested. Shop (Shopify stores that deliver to India) gives the delivered price to your pincode and opens the exact item in the store’s own checkout.
+Zomato refuses at its sign-in page because only apps it has approved may connect (checked on a real iPhone, 22 Dec 2026). Shop (Shopify stores that deliver to India) gives the delivered price to your pincode and opens the exact item in the store’s own checkout.
 
 ## Off the algorithm
 
@@ -105,20 +105,20 @@ Open standards do not mean open doors. A December 2026 sweep of the registry, th
 
 | Vertical agent | Access for outside agents | What Bubble gets today | Asked |
 | --- | --- | --- | --- |
-| AbhiBus (MCP) | Open, no login | Buses across India, private and state RTC: seats, boarding and drop points, seats held and a payment link after Review and Confirm | Not yet |
+| AbhiBus (MCP) | Open, no login | Buses across India, private and state RTC: free seats to choose from, boarding and drop points, the fare check, seats held with a payment link after Review and Confirm, and the ticket status (tested end to end, 22 Dec 2026) | Not yet |
 | Paytm Travel (MCP) | Open, no login | Live flights and buses with prices and booking links | Wrote 10 Dec 2026 for a hold-seat action and referral codes |
 | Yaanmitra (MCP) | Open, no login | Trains with every class, fare and seat status, plus bus, flight and cab fares on the route | Wrote 10 Dec 2026 for booking deep links |
 | Kiwi.com (MCP) | Open, no login | Flights abroad with prices and booking links | Not applicable |
 | CheapestInIndia (MCP) | Open, no login | Product prices across Indian stores | Wrote 10 Dec 2026 for an accessories flag and affiliate codes |
 | Shop (UCP) | Open, no login | Shopify stores that deliver to India: the delivered price to your pincode and the exact item in the store’s own checkout | Not applicable |
-| IndiaRestros (MCP) | Open, no login | Dishes and menu prices by area; dine-in places and table booking requests, sent after the user confirms | Wrote 10 Dec 2026 for an order action |
-| Zomato (MCP) | User signs in on Zomato’s page | Connect works from Bubble; an order not yet tested end to end | Wrote 10 Dec 2026 |
-| Zerodha Kite, Upstox (MCP) | User logs in once | Login works from Bubble; features not built | None needed |
+| IndiaRestros (MCP) | Open, no login | Dishes and menu prices by area; dine-in places and table booking requests, sent after the user confirms (built in 1.9; not re-tested since); Menu opens the restaurant’s full menu | Wrote 10 Dec 2026 for an order action |
+| Zomato (MCP) | Approved apps only | Nothing: its sign-in page refuses Bubble | Wrote 10 Dec 2026 |
+| Zerodha Kite, Upstox (MCP) | User logs in once | Login built, not re-tested in this version; features not built | None needed |
 | Swiggy (MCP) | Approved apps only | Nothing yet | Applied 9 Dec 2026 |
 | Cleartrip (MCP) | Approved apps only | Nothing yet | No public partner contact found |
 | Square Yards (MCP) | Open, no login | Flats to rent or buy, new and under-construction projects with RERA numbers, RERA completion dates, units booked and the median price from registered sale deeds. Bubble flags rents below half the area's usual rent and projects past their RERA completion date | Not yet |
 | AVnester (MCP) | Open, no login | Stamp duty and registration estimates by state and city | Not yet |
-| 203 open Indian agents in the any-agent list (MCP) | Open, no login | Used through the schema bridge: IPO grey-market premiums, insurance policy clauses, pincodes, gold rates, panchang and more. Some also take bookings, orders or callback requests, among them FareEagle (flights and hotels, booked end to end after a dry run) | Not applicable |
+| 203 open Indian agents in the any-agent list (MCP) | Open, no login | Used through the schema bridge: IPO grey-market premiums, insurance policy clauses, pincodes, gold rates, panchang and more. Some also take bookings, orders or callback requests, among them FareEagle (flights and hotels, booked end to end after a dry run in 1.10; not re-tested since) | Not applicable |
 | eCourtsIndia, India Property Register, IndiaCos (MCP and A2A) | User logs in; paid per call | Not used yet: Bubble keeps to free agents for now | Not applicable |
 | Uber, Ola, Rapido, IRCTC, NoBroker, MagicBricks, 99acres, Housing.com | No public agent | Bubble opens their app with the trip filled in | Not applicable |
 
@@ -151,7 +151,7 @@ Until v2.2 a 0.3 GB meaning model and code did the understanding and scored 23 o
 
 On iPhone a 1.1 GB chat model once crashed the browser, which is why understanding moved to a meaning model in 1.x. From 2.3 the LLM understands every message again, with the model picked by what each device can hold. The time per new request is the cost, and cutting it is the next work.
 
-**How it is kept honest.** Each release is tested before it goes live: unit tests, browser tests that drive the site with the on-device model in Safari’s engine at iPhone size, and a run on the live site; the real check is a real iPhone. Until v2.2 every release also ran in Android and desktop engines. No automated daily check of the live agents runs today; that is open work.
+**How it is kept honest.** Each release is tested before it goes live: unit tests, browser tests that drive the site with the on-device model in Safari’s engine at iPhone size, and a run on the live site; from 2.3.4 every booking journey runs end to end there, up to seats held and the payment page, without paying. The real check is a real iPhone. Until v2.2 every release also ran in Android and desktop engines. No automated daily check of the live agents runs today; that is open work.
 
 **What is not yet known : demand.** Bubble records nothing about what people ask, by design, so this document cannot yet show which requests people make most or how often they come back. That evidence will come from the vertical agents' side, through the referral codes Bubble has asked them for, without Bubble ever storing a request.
 
@@ -202,7 +202,7 @@ Each lesson below cost at least one failed version. The middle column is what ac
 
 | Lesson | What happened | What Bubble does now |
 | --- | --- | --- |
-| Who an agent can call is decided by business, not by code | Swiggy and Cleartrip publish MCP servers but refused Bubble's login request because only apps they have approved may connect. Zomato’s terms allow personal use only, though a user can sign in from Bubble on Zomato’s own page | Partnerships come first; the code to connect is already written |
+| Who an agent can call is decided by business, not by code | Swiggy and Cleartrip publish MCP servers but refused Bubble's login request because only apps they have approved may connect. Zomato’s sign-in page refuses any app it has not approved | Partnerships come first; the code to connect is already written |
 | The open doors belong to companies that want demand | The Indian vertical agents open to anyone are mid-sized. The market leaders in food, cabs and rail are closed | Start with the open ones, show the demand, then approach the leaders |
 | A registry is not a directory | 331,902 registry entries turned out to be 85,676 distinct servers, the registry search matches names only and many listed servers do not respond | Bubble keeps its own tested index of open servers, re-checked regularly (33,915 in Dec 2026) |
 | "Dead" often means "we gave up too early" | The first census marked Zomato and Paytm Travel as dead because our checker timed out. A slower re-check found 10,788 more open servers | Retry slowly before calling anything dead |
@@ -320,7 +320,7 @@ These are the ways the thesis fails, stated plainly so that readers can argue wi
 
 ## How Bubble evolved
 
-Each version below was tested on the live site before release. The code for every version from 1.4.0 is on GitHub, with the same list in CHANGELOG.md.
+Each version below was released on the live site. From 2.3.4 every booking journey is run end to end on the live site, up to the payment page, before release. The code for every version from 1.4.0 is on GitHub, with the same list in CHANGELOG.md.
 
 | Version | Date | What it added |
 | --- | --- | --- |
@@ -341,6 +341,7 @@ Each version below was tested on the live site before release. The code for ever
 | 2.2 beta | 21 Dec 2026 | Shopping goes to the store’s own pay page with the real delivered price: only the item and your pincode go to the store’s checkout (Universal Commerce Protocol), which returns item, shipping, tax, import duty and total. |
 | 2.3 beta | 21 Dec 2026 | The on-device LLM is mandatory and reads every message first; code is only the harness. Model by device capability, including the processor where the graphics chip can’t be used (WhatsApp’s browser). New chat look. Honest answers when an agent has no route. |
 | 2.3.1 to 2.3.3 | 21 Dec 2026 | From the first real-iPhone test of 2.3: “Show 6 more” under long lists; international stores only on a tap; every message reaches the LLM with the previous request, so add-ons like “eggless”, “pg instead” and “the whole truth only” are understood by the model, not glued by code; the harness re-asks when the reading drops words the user said; delivered price to a pincode works again after the audit; the LLM’s fields go to company agents directly instead of being re-read by 1.x code, and the reply line only describes results. Still about 10 to 15 s a new request on an iPhone. |
+| 2.3.4 | 22 Dec 2026 | From a real-iPhone booking test that failed: seats are chosen from the agent’s own list of free seats, never typed from an example; the agent’s fare check comes before any hold; the bus and other IDs in an agent’s text answer are carried to the next step; a hold that fails keeps your details to edit and retry; the agent’s internal fields are no longer shown; payment links and ticket status appear as buttons. Zomato’s Connect button removed (approved apps only). Food Menu opens the restaurant’s full menu instead of a Swiggy search. Bubble checks the model is really on the device before skipping the download screen. Tested end to end on the live site up to seats held and ticket status, without paying. |
 
 ## Sources
 
