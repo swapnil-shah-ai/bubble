@@ -1,0 +1,29 @@
+name: Daily agent discovery
+# Finds newly published MCP servers (registry, GitHub, news, manual list), tests each live,
+# and commits web/agents-live.json. Bubble's site serves this file from its own address.
+on:
+  schedule:
+    - cron: "17 21 * * *"   # 02:47 IST every day
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Discover and test
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python tools/discover_daily.py
+      - name: Commit the new list
+        run: |
+          git config user.name "bubble-discovery"
+          git config user.email "bubble-discovery@users.noreply.github.com"
+          git add web/agents-live.json tools/discover-state.json
+          git diff --cached --quiet || git commit -m "Daily agent discovery $(date -u +%F)"
+          git push
