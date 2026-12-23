@@ -221,12 +221,12 @@ async function trains(f, q, log, o) {
 // dishes on menus near you (no login): real menu prices, veg marks
 async function dishes(f, q, opts) {
   const ag = agent(byId("indiarestros")); (opts.log || (() => {}))("asking IndiaRestros…"); await ag.open();
-  const want = (f.item || "").replace(/\b(veg|jain|food|khana|near|order)\b/gi, "").trim() || "thali";
+  const want = (f.item || "").replace(/\b(veg|jain|food|khana|near|order)\b/gi, "").trim();   // no dish named: the area's dishes, never an invented "thali"
   const cityWords = new RegExp("\\b(" + Object.values(IN.CITY_ALIASES).flat().join("|") + ")\\b", "gi");
   const rawPlace = (f.place || opts.memory?.profile?.home || "").split(",")[0].trim(), stripped = rawPlace.replace(cityWords, "").trim();
-  const place = stripped || rawPlace, c = place ? key(place) : (opts.memory?.profile?.city || "mumbai");
+  const place = stripped || rawPlace, c = place ? key(place) : (opts.memory?.profile?.city || "");   // no place is never quietly Mumbai: the job contract asks first
   const isCity = !!(IN.CITY_ALIASES || {})[c], veg = /\b(veg|jain)\b/i.test(f.item + " " + q) && !/non.?veg/i.test(q);
-  const args = {q: want, limit: 12, ...(veg ? {veg: true} : {})};
+  const args = {...(want ? {q: want} : {}), limit: 12, ...(veg ? {veg: true} : {})};
   if (isCity) args.city = c; else if (place) { args.locality = place; args.city = cityOf(place).toLowerCase(); }
   let r = await ag.call("search_dishes", args);
   if (!(r.results || []).length && args.locality) { delete args.locality; r = await ag.call("search_dishes", args); }

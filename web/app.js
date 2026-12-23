@@ -2,7 +2,7 @@
 import { Wllama } from "./vendor/wllama/index.js";
 import * as C from "./core.js";
 import * as CL from "./classify.js";
-import { Memory } from "./memory.js";
+import { Memory, memoryCommand } from "./memory.js";
 import * as AG from "./agents.js";
 import * as F from "./flows.js";
 import * as FD from "./finder.js";
@@ -212,7 +212,7 @@ async function speakToStep(q) {
     const leaf = [], flat = f => f.sub ? leaf.push(f) : leaf.push(f); active.form.fs.forEach(flat);
     let v = SP.fillFromWords(leaf, q);
     if (L.ready() && leaf.some(f => f.sub || PERSONAL.test(f.k))) {
-      try { const pr = SP.llmPrompt(leaf, q); const got = SP.checkLLM(leaf, H.parse(await L.propose(pr.system, pr.user, pr.prefix, LLM_MS)), q);
+      try { const pr = SP.llmPrompt(leaf, q); const got = SP.checkLLM(leaf, H.parse(await L.propose(pr.system, pr.user, pr.prefix, llmMs())), q);
         for (const [k, x] of Object.entries(got)) if (Array.isArray(x) || v[k] == null) v[k] = x; } catch {}   // people from the intelligence; lists, codes and contacts from code
     }
     if (Object.keys(v).length) { active.form.redo(v); say("Filled in what you said. Check the form above.", "dim"); return true; }
@@ -236,6 +236,10 @@ async function handle(q, opt = {}) {
   if (/^privacy$/i.test(q)) return openPanel("privacy");
   if (/^(why|about|why bubble|what is (this|bubble))\??$/i.test(q)) return openPanel("why");
   if (/^(help|what can you do|kya kar sakte( ho)?)\??$/i.test(q)) { say("Ask for something you'd otherwise open an app for. Bubble asks the companies' own agents and shows live answers here. Live today:", "bot"); chips(out); return; }
+  const mc = memoryCommand(q);   // "my home is Bandra", "forget home", "what do you remember": a direct command, like connect and a pincode
+  if (mc) { if (mc.cmd === "show") return say(memory.describe(), "bot");
+    if (mc.cmd === "forget") { const k = memory.forget(mc.key); return say(k ? `Forgotten: ${k}.` : `I had nothing saved as "${mc.key}".`, "bot"); }
+    if (mc.cmd === "set") { memory.set(mc.key, mc.value); return say(`Got it - ${mc.key}: ${mc.value}. Saved only on this device. I'll use it from now on.`, "bot"); } }
   const cm = q.match(/^connect\s+(.+)$/i);
   if (cm) { const want = cm[1].toLowerCase().replace(/[^a-z0-9 ]/g, ""), a = AG.AGENTS.find(x => x.login && (x.name.toLowerCase().includes(want) || x.id === want.replace(/ /g, "")));
     if (!a) { say(`Bubble doesn't know an app called "${cm[1]}" that needs connecting. Apps you can connect: ${AG.AGENTS.filter(x => x.login && AG.usable(x)).map(x => x.name).join(", ")}.`, "bot"); return; }
@@ -323,9 +327,9 @@ async function think(q) {
   const list = pool.r ? R.apply(pool.items, pool.r) : pool.items;
   const c = CX.build({q, items: list, title: pool.title, by: pool.by, memory}), status = say("Thinking on this phone…", "dim");
   let res;
-  try { let a = H.parse(await L.propose(CX.SYS, c.user, CX.PREFIX, LLM_MS));
+  try { let a = H.parse(await L.propose(CX.SYS, c.user, CX.PREFIX, llmMs()));
     if (a && a.action === "pick" && !["price", "duration_min", "departs", "carpet_sqft", "rating", "seats_left", "eta_min", "bhk"].includes(a.by))   // picking "the lowest name" means nothing: ask the model once more
-      a = H.parse(await L.propose(CX.SYS, c.user + `\nCheck: "pick by ${a.by}" makes no sense. If the user named a brand or word, use filter on name with their words.`, CX.PREFIX, LLM_MS)) || a;
+      a = H.parse(await L.propose(CX.SYS, c.user + `\nCheck: "pick by ${a.by}" makes no sense. If the user named a brand or word, use filter on name with their words.`, CX.PREFIX, llmMs())) || a;
     const words = q.toLowerCase().replace(/\b(only|sirf|just|show|me|wala|wale|wali|the ones?)\b/g, " ").replace(/\s+/g, " ").trim();
     if (a && a.action === "pick" && !["price", "duration_min", "departs", "carpet_sqft", "rating", "seats_left", "eta_min", "bhk"].includes(a.by) && words)   // a known slip after the second try: narrow by the user's own words
       a = {action: "filter", where: [{field: "name", op: "in", value: [words]}]};
@@ -373,7 +377,7 @@ function bubbles(t) {
   const box = el("div", "brain"), txt = el("div", "line dim", ""), row = el("div", "row"), N = 12;
   for (let i = 0; i < N; i++) { const b = el("span", "b"); b.style.animationDelay = (i * 0.15) + "s"; row.appendChild(b); }
   box.append(row, txt); out.appendChild(box); scroll();
-  const set = (f, prep) => { [...row.children].forEach((b, i) => b.classList.toggle("on", i < Math.round(f * N)));
+  const set = (f, prep, label) => { [...row.children].forEach((b, i) => b.classList.toggle("on", i < Math.round(f * N))); if (label) { txt.textContent = label; return; }
     txt.textContent = prep ? `Preparing Bubble's intelligence on this device · ${Math.round(f * 100)}% · almost there` : `Getting Bubble's intelligence for this device (${t.size}) · ${Math.round(f * 100)}% · keep chatting meanwhile`; };
   set(0); return {set, done: m => { box.classList.add("done"); setTimeout(() => { row.remove(); txt.textContent = m; }, 750); }, fail: m => { row.remove(); txt.textContent = m; }};
 }
@@ -403,15 +407,22 @@ async function requireBrain() {
 }
 async function startBrain(t, quiet = false) {
   brainBusy = true; const ui = quiet ? null : bubbles(t);
-  try { brainPromise = L.load(t, (f, prep) => ui?.set(f, prep)); await brainPromise; ui?.done("Ready. Bubble's intelligence is on this device."); }
+  try { brainPromise = (async () => { await L.load(t, (f, prep) => ui?.set(f, prep));
+      if (!/[?&]llm=test/.test(location.search)) {   // measure the real speed here; too slow means the next smaller model, never a timeout on every request
+        ui?.set(0.995, true, "Checking how fast it runs on this device…");
+        const ms = await L.measure(P.SYS1);
+        if (ms > L.SLOW_MS) { const next = await L.stepDown();
+          if (next) { ui?.done(`That model takes ${Math.round(ms / 1000)} s per step on this device, too slow for Bubble. Switching to a lighter one (${next.size}).`); brainBusy = false; return startBrain(next, quiet); } } } })();
+    await brainPromise; if (L.ready()) ui?.done("Ready. Bubble's intelligence is on this device."); }
   catch (e) { ui?.fail(/Quota|space|storage/i.test(String(e?.message)) ? "This browser won't save it (private mode or full storage). Bubble needs it to work - try a normal window, or free some space." : "The download stopped. Bubble needs it to work - try again, on Wi-Fi if you can."); const r = say("", "dim"); button(r, "Try again", () => { r.remove(); startBrain(t).then(() => L.ready() && runPending()); }); }
   finally { brainBusy = false; }
 }
 
 // ---- v2.3: one turn of the agent. LLM call 1 understands, finder retrieves, LLM call 2 picks the agent, the executors act,
 // LLM call 4 sums up. The harness (plan.js check*) keeps only what the user said; guardrails refuse tricks, money moves and impossible trips.
-let pending = [], askPending = "", lastPlan = null;
-const LLM_MS = new URLSearchParams(location.search).get("llm") === "test" ? 240000 : 45000;   // tests run the model on a slow server processor   // askPending: Bubble just asked for a missing detail; the next message answers it
+let pending = [], askPending = "", askU = null, lastPlan = null;   // askU: the LLM's reading of the request Bubble asked about, completed by the answer
+const LLM_TEST = new URLSearchParams(location.search).get("llm") === "test";
+const llmMs = () => LLM_TEST ? 240000 : L.timeout();   // from this device's measured speed, not a fixed number   // tests run the model on a slow server processor   // askPending: Bubble just asked for a missing detail; the next message answers it
 const poolText = () => pool.items.slice(0, 40).map(i => `${i.text} ${i.price || ""}`).join(" ");
 function critic(u, rom, hasPool) {   // a second look: when the model's reading disagrees with plain signs in the message, it is asked once more
   if (!u) return null; const g = S.classify(rom, hasPool, poolText()), pl = IN.findPlaces(rom).places;
@@ -446,15 +457,24 @@ async function agentInner(qo, rom, prevQ) {
   const hasPool = pool.items.length > 0, st = say("Thinking on this device", "dim think"), t0 = performance.now();
   const ctx = {onScreen: hasPool ? `${pool.title || "results"}: ` + pool.items.slice(0, 4).map((x, i) => `${i + 1}. ${String(x.text).slice(0, 70)} ${x.price || ""}`).join("; ") : "", lastAsk: askPending, prev: lastPlan ? (lastPlan.q || P.canonical(lastPlan)) : "", prevJson: lastPlan ? JSON.stringify(Object.fromEntries(["need", "item", "from", "to", "place", "date", "budget"].filter(k => lastPlan[k]).map(k => [k, lastPlan[k]]))) : "", places: IN.findPlaces(rom).places.map(x => x.name), days: (rom.toLowerCase().match(/\b(day after tomorrow|parso|kal|aaj|tomorrow|today|tonight|this weekend|next week)\b/) || [""])[0].replace(/^kal$/, "kal (tomorrow)").replace(/^aaj$/, "aaj (today)").replace(/^parso$/, "parso (day after tomorrow)")}; askPending = "";
   let u = null;
-  try { u = P.check1(await L.propose(P.SYS1, P.user1(qo, ctx), P.PRE1, LLM_MS), qo, {hasPool, prev: ctx.prev});
+  try { u = P.check1(await L.propose(P.SYS1, P.user1(qo, ctx), P.PRE1, llmMs()), qo, {hasPool, prev: ctx.prev});
     const hint = critic(u, rom, hasPool);
-    if (hint) { const u2 = P.check1(await L.propose(P.SYS1, P.user1(qo, ctx) + "\nCheck: " + hint, P.PRE1, LLM_MS), qo, {hasPool, prev: ctx.prev}); if (u2) u = u2; } }
+    if (hint) { const u2 = P.check1(await L.propose(P.SYS1, P.user1(qo, ctx) + "\nCheck: " + hint, P.PRE1, llmMs()), qo, {hasPool, prev: ctx.prev}); if (u2) u = u2; } }
   catch (e) { st.remove(); say(/slow/.test(e.message) ? "Bubble's intelligence took too long on this device. Try again in a moment." : "Bubble's intelligence couldn't read that. Try saying it another way.", "bot"); return; }
   st.remove();
   if (!u) { say("I couldn't follow that. Say it like \"bus pune to goa tomorrow\" or \"biryani in indore\".", "bot"); return; }
   const ms = Math.round(performance.now() - t0);
+  if (askU && ["new", "ask", "chat"].includes(u.kind) && !/^(no|cancel|stop|leave it|chhodo)\b/i.test(rom)) {   // an answer to Bubble's question completes that request: what the LLM read then, plus what it reads now
+    const same = !u.need || u.need === "other" || u.need === askU.need;
+    if (same) { const m = {...askU}; for (const k of ["item", "from", "to", "place", "date", "budget", "search"]) if (u[k]) m[k] = u[k];
+      const gap = (P.JOBS[m.need]?.needs || []).filter(k => !m[k]);
+      if (gap.length === 1 && rom.trim().split(/\s+/).length <= 5) m[gap[0]] = u[gap[0]] || u.place || u.item || u.to || u.from || rom.trim();   // the answer to "Where?" is the place
+      u = {...m, kind: "new"}; } }
+  askU = null; askPending = "";   // the question was answered (or set aside); a new one is set below when Bubble asks again
   if (u.kind === "chat" || u.kind === "refuse") { say(u.say || (u.kind === "refuse" ? "Bubble can't help with that." : "Hi. What do you need?"), "bot"); if (u.kind === "chat" && /news|weather|traffic|score|joke/i.test(rom)) tellButton(qo); return; }
-  if (u.kind === "ask") { say(u.say || "Tell me a bit more - where, or from where to where?", "bot"); askPending = qo; return; }
+  if (u.kind === "new") { const c = P.complete(u, rom, memory.profile);   // the job's contract: every detail it needs, said, remembered or asked
+    if (c.ask) { say(c.ask, "bot"); askPending = qo; askU = u; return; } u = c.u; if (c.note) say(c.note, "dim"); }
+  if (u.kind === "ask") { say(u.say || "Tell me a bit more - where, or from where to where?", "bot"); askPending = qo; askU = u.need ? u : null; return; }
   if (u.kind === "new" && !hasPool && u.need === "other" && !u.item && !u.place && !u.from && !u.search && !FD.suggest(rom).length) { say("There are no results on screen yet. Tell me what you need, like \"bus pune to goa tomorrow\".", "bot"); return; }
   if (u.kind === "decide") { if (hasPool) chat(rom, "decide"); else say("There are no results on screen yet. Search first, then say \"you decide\".", "bot"); return; }
   if (u.kind === "followup") {
@@ -479,9 +499,9 @@ async function agentInner(qo, rom, prevQ) {
     if (!bh.has(hh)) cands.push({id: "f" + cands.length, name: nice(x.n) || host(x.u), does: x.d, x}); }
   const own = cands.find(c => c.x?.named);   // you named the company and its own agent does this: that one, no guessing
   let pick = own ? own.id : cands[0]?.builtin ? cands[0].id : null;   // the LLM already named the job; where Bubble has a company agent for it and nothing competes, no second call (faster on phones)
-  if (cands.length && !pick) try { pick = P.check2(await L.propose(P.SYS2, P.user2(u, cands), P.PRE2, LLM_MS), cands); } catch {}
+  if (cands.length && !pick) try { pick = P.check2(await L.propose(P.SYS2, P.user2(u, cands), P.PRE2, llmMs()), cands); } catch {}
   if (pick === "none") { const strong = cands.find(c => c.x && (c.x.hits || 0) >= 2);   // the LLM said none, but an agent matches two of your own words: it looks again, once
-    if (strong) try { const p2 = P.check2(await L.propose(P.SYS2, P.user2(u, cands) + `\nCheck: ${strong.id} (${strong.name}: ${String(strong.does).slice(0, 90)}) matches the words the user said. Pick it if it does this job.`, P.PRE2, LLM_MS), cands); if (p2) pick = p2; } catch {} }
+    if (strong) try { const p2 = P.check2(await L.propose(P.SYS2, P.user2(u, cands) + `\nCheck: ${strong.id} (${strong.name}: ${String(strong.does).slice(0, 90)}) matches the words the user said. Pick it if it does this job.`, P.PRE2, llmMs()), cands); if (p2) pick = p2; } catch {} }
   if (!cands.length || pick === "none" || !pick) {
     if (cands.length && !pick) pick = cands[0].id;   // the model gave no valid answer: the first candidate, which the user still confirms
     else { say("Bubble can't do that yet. None of the companies' agents it can reach does this today.", "bot"); tellButton(qo); return; } }
@@ -489,24 +509,24 @@ async function agentInner(qo, rom, prevQ) {
   if (c.builtin) { await handle(can || rom, {fresh: true, planned: u, quiet: true}); return sumUp(qo); }
   let a = c, rest = cands.filter(x => x !== c && !x.builtin && x.x);   // if an agent doesn't answer, the LLM chooses again among the rest, or none
   for (let tries = 0; a && tries < 3; tries++) { say(`Asking ${a.name}'s agent…`, "dim"); if (await tryAgentLLM(a.x, qo, u) !== false) return;
-    if (!rest.length) break; let p2 = null; try { p2 = P.check2(await L.propose(P.SYS2, P.user2(u, rest), P.PRE2, LLM_MS), rest); } catch {}
+    if (!rest.length) break; let p2 = null; try { p2 = P.check2(await L.propose(P.SYS2, P.user2(u, rest), P.PRE2, llmMs()), rest); } catch {}
     a = p2 && p2 !== "none" ? rest.find(x => x.id === p2) : null; rest = rest.filter(x => x !== a); }
   say("None of the agents that do this answered just now. Try again in a minute.", "bot"); tellButton(qo);
 }
 async function sumUp(qo) {   // LLM call 4: one line about the results, rejected if it states a number that isn't in them
   if (!pool.items.length || !L.ready()) return;
-  try { const s = P.check4(await L.propose(P.SYS4, P.user4(qo, pool.items), P.PRE4, LLM_MS), pool.items); if (s) say(s, "bot"); } catch {}
+  try { const s = P.check4(await L.propose(P.SYS4, P.user4(qo, pool.items), P.PRE4, llmMs()), pool.items); if (s) say(s, "bot"); } catch {}
 }
 async function tryAgentLLM(x, qo, u) {
   const who = {name: host(x.u).split(".")[0].replace(/^\w/, ch => ch.toUpperCase()), host: new URL(x.u).host}, ag = FD.agentFor(x); FD.setInr(x.i);
   try { await ag.open(); } catch (e) { say(`${host(x.u)}'s agent didn't answer just now.`, "dim"); return false; }
   const tools = FD.rankTools(ag.list || [], qo).filter(t => B.startable(t)).slice(0, 8);
   if (!tools.length) { say(`${host(x.u)}'s agent only offers tools that move money or erase things. Bubble never runs those.`, "bot"); return; }
-  let ch = null; try { ch = P.check3(await L.propose(P.SYS3, P.user3(qo, u, tools), P.PRE3, LLM_MS), tools, qo); } catch {}
+  let ch = null; try { ch = P.check3(await L.propose(P.SYS3, P.user3(qo, u, tools), P.PRE3, llmMs()), tools, qo); } catch {}
   const head = el("div", "fform"); out.appendChild(head); head.append(el("div", "tname", `${who.name}: ${(ch?.tool || tools[0]).name.replace(/_/g, " ")}`));
   let r = await stepForm(ag, who, ch?.tool || tools[0], {q: qo, probe: true, form: {need: u.need, item: u.item, place: u.place}}, head, {pre: ch?.args || {}});
   if (r === "broken") {   // that tool failed on the agent's side: the LLM picks another of its tools, once
-    const rest = tools.filter(t => t !== (ch?.tool || tools[0])); let c2 = null; try { c2 = P.check3(await L.propose(P.SYS3, P.user3(qo, u, rest), P.PRE3, LLM_MS), rest, qo); } catch {}
+    const rest = tools.filter(t => t !== (ch?.tool || tools[0])); let c2 = null; try { c2 = P.check3(await L.propose(P.SYS3, P.user3(qo, u, rest), P.PRE3, llmMs()), rest, qo); } catch {}
     head.replaceChildren(el("div", "tname", `${who.name}: ${String((c2?.tool || rest[0])?.name || "").replace(/_/g, " ")}`));
     if (rest.length) r = await stepForm(ag, who, c2?.tool || rest[0], {q: qo, probe: true, form: {need: u.need, item: u.item, place: u.place}}, head, {pre: c2?.args || {}}); }
   if (r === "broken") { head.remove(); say(`${who.name}'s agent had an error just now. Trying another.`, "dim"); return false; }

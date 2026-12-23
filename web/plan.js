@@ -9,6 +9,33 @@ import * as TR from "./translit.js";
 export const NEEDS = ["bus", "train", "flight", "food", "shopping", "rent", "hotel", "cab", "movie", "doctor", "cake", "medicine", "grocery", "usedcar", "homeservice", "other"];
 export const KINDS = ["new", "followup", "decide", "refuse", "ask", "chat"];
 
+// What each job needs before Bubble acts. The harness checks this after the LLM's reading, for every job:
+// a detail you said is used; one Bubble may take from what you told it (your home area) is used and said aloud;
+// anything else is asked, in one line. Code never fills a missing detail with a guess.
+export const JOBS = {
+  bus: {needs: ["from", "to"]}, train: {needs: ["from", "to"]}, flight: {needs: ["from", "to"]}, cab: {needs: ["from", "to"]},
+  food: {needs: ["item", "place"], mine: {place: "home"}, ask: 'Where should I look? Say an area, like "pizza in Bandra", or tell me once: "my home is Bandra".', askItem: 'What would you like to eat? Like "pizza" or "veg thali".'},
+  cake: {needs: ["place"], mine: {place: "home"}, ask: 'Where should it be delivered or picked up? Say an area, like "birthday cake in Bandra".'},
+  grocery: {needs: ["place"], mine: {place: "home"}, ask: 'Which area? Like "milk and bread in Bandra".'},
+  medicine: {needs: ["place"], mine: {place: "home"}, ask: 'Which area? Like "pharmacy in Bandra".'},
+  rent: {needs: ["place"], ask: 'Which area? Like "2 BHK on rent in Andheri West".'},
+  shopping: {needs: ["item"], ask: 'What would you like to buy? Like "whey protein under 3000".'}};
+const NEAR = /\b(near ?me|nearby|around me|close to me|aas ?paas|mere paas|paas mein)\b/i;
+// returns {u} ready to act, or {ask} to say; note: what Bubble took from your memory, said aloud
+export function complete(u, said, profile = {}) {
+  const job = JOBS[u.need]; if (!job || u.kind !== "new") return {u};
+  const out = {...u}, notes = [];
+  if (NEAR.test(said)) out.place = "";   // "near me" means where you are: your saved home, or a question - never a place carried from an earlier request
+  if (!job.needs.includes("from")) { out.from = ""; out.to = ""; }   // a local job has no route
+  for (const k of job.needs) {
+    if (out[k]) continue;
+    const from = job.mine?.[k]; if (from && profile[from]) { out[k] = profile[from]; notes.push(`Using your ${from} area, ${profile[from]}. Say another area to change it.`); continue; }
+    if (["from", "to"].includes(k)) return {ask: `Where ${out.to ? "from" : out.from ? "to" : "from and to"}? Like "${u.need} pune to goa tomorrow".`};
+    return {ask: k === "item" && job.askItem ? job.askItem : job.ask};
+  }
+  return {u: out, note: notes.join(" ")};
+}
+
 export const SYS1 = `You are Bubble, a personal agent on the user's phone. Bubble gets everyday jobs done by asking companies' own agents (buses, trains, flights, food, shopping, homes on rent and more).
 Read the user's message. It can be in any Indian language or script, Hinglish or English. Reply with JSON only:
 {"kind":"...","need":"...","item":"...","from":"...","to":"...","place":"...","date":"...","budget":0,"search":"...","say":"..."}
@@ -85,7 +112,7 @@ export function check1(raw, q, {aliases = {}, hasPool = false, prev = ""} = {}) 
   const n = +p.budget; if (n > 0 && (String(q) + " " + prev).replace(/[,\s]/g, "").includes(String(n).replace(/000$/, ""))) out.budget = n;
   out.search = String(p.search || "").slice(0, 60); out.say = String(p.say || "").slice(0, 200);
   if (out.kind === "followup" && !hasPool) out.kind = "new";   // nothing on screen to follow up on
-  if (["shopping", "food", "cake", "grocery", "medicine"].includes(out.need) && !out.item && !(out.need === "food" && out.place)) out.need = "other";   // no item you said: not that job; the agent list decides
+  if (["shopping", "cake", "grocery", "medicine"].includes(out.need) && !out.item && !out.place) out.need = "other";   // no item and no place you said: not that job; the agent list decides (food asks for the dish instead)   // no item you said: not that job; the agent list decides
   const DATEW = /^(kal|aaj|aj|parso|tomorrow|today|tonight|weekend|subah|shaam|raat)$/;
   for (const k of ["from", "to", "place", "item"]) if (out[k] && (DATEW.test(out[k]) || out[k] === out.need || out[k] === "bus" || out[k] === "train" || out[k] === "flight")) { delete out[k]; out.dropped.push(k); }
   const travel = ["bus", "train", "flight"].includes(out.need);

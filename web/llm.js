@@ -55,6 +55,22 @@ export async function load(t, onProgress) {
     engine = e; tier = t; store.set("bubble.llm.on", t.id); return t;
   } finally { store.set("bubble.llm.busy", null); }
 }
+// How fast the model really is on this device, measured once after loading with a real reading prompt.
+// Fitting in memory is not enough: a model that answers too slowly here is replaced by the next smaller one.
+export const SLOW_MS = 30000;   // a reading slower than this makes Bubble unusable; step down
+export async function measure(system) {
+  if (!engine) return null; const t0 = performance.now();
+  let timer; try { await Promise.race([engine.generate({messages: [{role: "system", content: system}, {role: "user", content: "bus pune to goa tomorrow"}], maxTokens: 80, temperature: 0, topK: 1, topP: 1, repetitionPenalty: 1.0, enableThinking: false, assistantPrefix: "{"}, () => {}),
+    new Promise((_, no) => { timer = setTimeout(() => no(new Error("slow")), 120000); })]); } catch {} finally { clearTimeout(timer); }
+  const ms = Math.round(performance.now() - t0); store.set("bubble.llm.ms." + tier.id, String(ms)); return ms;
+}
+// time allowed for one call: three times what this device measured, never under 45 s nor over 4 minutes
+export function timeout() { const ms = +(store.get("bubble.llm.ms." + (tier?.id || "")) || 0); return ms ? Math.min(240000, Math.max(45000, 3 * ms)) : 90000; }
+// a model too slow here: never offered again on this device; the next smaller one is chosen
+export async function stepDown() {
+  const t = tier; if (!t) return null; store.set("bubble.llm.cap", t.id); store.set("bubble.llm.on", null);
+  try { await engine?.unload?.(); } catch {} try { engine?.terminate?.(); } catch {} engine = null; tier = null; return choose();
+}
 // one proposal: returns the model's raw text (the harness parses and checks it)
 export async function propose(system, user, prefix, maxMs = 30000) {
   if (!engine) throw new Error("not loaded");
