@@ -23,6 +23,8 @@ Examples:
 "मुझे इंदौर में बिरयानी चाहिए" -> {"kind":"new","need":"food","item":"biryani","from":"","to":"","place":"indore","date":"","budget":0,"search":"restaurant dishes","say":""}
 "2 bhk on rent in andheri west under 70k" -> {"kind":"new","need":"rent","item":"2 bhk","from":"","to":"","place":"andheri west","date":"","budget":70000,"search":"homes on rent","say":""}
 "white sneakers under 8000" -> {"kind":"new","need":"shopping","item":"white sneakers","from":"","to":"","place":"","date":"","budget":8000,"search":"product prices india","say":""}
+"ipo gmp today" -> {"kind":"new","need":"other","item":"","from":"","to":"","place":"","date":"today","budget":0,"search":"ipo grey market premium","say":""}
+"top performing stock on nse" -> {"kind":"new","need":"other","item":"","from":"","to":"","place":"","date":"","budget":0,"search":"nse top gainers stocks","say":""}
 Results on screen are trains. "only 3A" -> {"kind":"followup","need":"other","item":"","from":"","to":"","place":"","date":"","budget":0,"search":"","say":""}
 Previous request "whey protein under 5000", results on screen are whey proteins of other brands. "the whole truth only" -> {"kind":"new","need":"shopping","item":"the whole truth whey protein","from":"","to":"","place":"","date":"","budget":5000,"search":"product prices india","say":""}
 Previous request "whey protein", results on screen include MuscleBlaze. "muscleblaze only" -> {"kind":"followup","need":"other","item":"","from":"","to":"","place":"","date":"","budget":0,"search":"","say":""}
@@ -83,6 +85,7 @@ export function check1(raw, q, {aliases = {}, hasPool = false, prev = ""} = {}) 
   const n = +p.budget; if (n > 0 && (String(q) + " " + prev).replace(/[,\s]/g, "").includes(String(n).replace(/000$/, ""))) out.budget = n;
   out.search = String(p.search || "").slice(0, 60); out.say = String(p.say || "").slice(0, 200);
   if (out.kind === "followup" && !hasPool) out.kind = "new";   // nothing on screen to follow up on
+  if (["shopping", "food", "cake", "grocery", "medicine"].includes(out.need) && !out.item && !(out.need === "food" && out.place)) out.need = "other";   // no item you said: not that job; the agent list decides
   const DATEW = /^(kal|aaj|aj|parso|tomorrow|today|tonight|weekend|subah|shaam|raat)$/;
   for (const k of ["from", "to", "place", "item"]) if (out[k] && (DATEW.test(out[k]) || out[k] === out.need || out[k] === "bus" || out[k] === "train" || out[k] === "flight")) { delete out[k]; out.dropped.push(k); }
   const travel = ["bus", "train", "flight"].includes(out.need);
@@ -124,5 +127,15 @@ export function check4(raw, items) {
   if (/^(book|buy|order|pick|choose|select|go for|try|grab|get)\b|\b(you (can|could|should|may|might) (order|book|buy|get|pick|try|go)|i (would|'d) (pick|book|order|go))\b/i.test(s)) return null;   // a reply describes; it never tells the user what to do
   const facts = items.map(it => `${it.text} ${it.price || ""}`).join(" ").replace(/,/g, "");
   for (const n of s.replace(/,/g, "").match(/\d+(\.\d+)?/g) || []) if (!facts.includes(n)) return null;
+  const num = it => +String(it.price || "").replace(/[^\d.]/g, "") || null, priced = items.filter(num);
+  const lw = new Set((s.toLowerCase().match(/[a-z]{4,}/g) || []));
+  const shares = it => (String(it.text).toLowerCase().match(/[a-z]{4,}/g) || []).some(w => lw.has(w));
+  for (const m of s.replace(/,/g, "").matchAll(/(?:₹|rs\.?\s?)(\d+)/gi)) {   // a price must belong to an item the line names
+    const its = items.filter(it => num(it) === +m[1]); if (!its.length || !its.some(shares)) return null;
+    const it = its[0];
+    if (/\b(cheapest|lowest|least expensive|most affordable)\b/i.test(s) && priced.some(x => num(x) < num(it))) return null;
+    if (/\b(costliest|most expensive|priciest|highest)\b/i.test(s) && priced.some(x => num(x) > num(it))) return null;
+    if (/\b(top|first)\b/i.test(s) && items[0] !== it) return null; }
+  if (/\b(best|fastest|quickest|top-rated|highest rated|most popular|recommended)\b/i.test(s)) return null;   // a judgment the harness can't check is not stated
   return s;
 }

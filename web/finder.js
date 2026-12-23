@@ -4,7 +4,10 @@ import * as UC from "./ucp.js";
 // own input form. Matching is plain keyword scoring on this device - no chat model, no server.
 import { Agent } from "./agents.js";
 
-let LIST = null, IDF = null;
+let LIST = null, IDF = null, CLOSED = [];
+// Words that name a kind of thing, never a company: "bus" must not pick busplease.com as if you had named it.
+const GENERIC = new Set("bus buses train trains flight flights cab cabs taxi hotel hotels food pizza biryani cake shop shopping store price prices deal deals book booking ticket tickets travel trip stock stocks share shares market news weather movie movies doctor medicine grocery rent home homes flat flats car cars bike job jobs loan gold insurance property ipo fund funds tax".split(" "));
+export const closed = () => CLOSED;
 const STOP = new Set("a an the and or for of to in on with your you from by at as is are be this that it its any all via into about over more most new one two use using get find search look up lookup data tool tools mcp server agent agents ai assistant live real time official public free open read only api access query ask answer each per every can will me my i want need please pls show tell give kya hai he chahiye ke ki ka ko se mein me batao dikhao karo do near just only sirf bas also too same instead then which what ones those these not big biggest latest top today todays aaj aaj current recent important main major".split(" "));
 const stem = w => w.length > 4 ? w.replace(/(ings|ing|ies|es|s)$/, m => m === "ies" ? "y" : "") : w;
 // Places and times say where and when, not what - they help rank but never count as a match on their own.
@@ -13,7 +16,10 @@ const words = t => (String(t).toLowerCase().match(/[a-z][a-z0-9]+/g) || []).filt
 
 export async function load(fetcher = (u) => fetch(u).then(r => r.json())) {
   if (LIST) return LIST;
-  LIST = (await fetcher("./finder.json")).map(x => { const w = new Set(words(x.d + " " + x.n.replace(/[-_.]/g, " "))); return {...x, w, t: new Set(words(x.k || "").filter(z => !w.has(z)))}; });
+  let raw = await fetcher("./finder.json");
+  try { const live = await fetcher("./agents-live.json"), have = new Set(raw.map(x => x.u));   // the global list, refreshed every day by the discovery job
+    raw = raw.concat((live.agents || []).filter(x => !have.has(x.u))); CLOSED = live.closed || []; } catch {}
+  LIST = raw.map(x => { const w = new Set(words(x.d + " " + x.n.replace(/[-_.]/g, " "))); return {...x, w, t: new Set(words(x.k || "").filter(z => !w.has(z)))}; });
   const df = new Map(); for (const x of LIST) for (const w of new Set([...x.w, ...x.t])) df.set(w, (df.get(w) || 0) + 1);
   IDF = w => Math.log(1 + LIST.length / (1 + (df.get(w) || 0)));
   return LIST;
@@ -24,7 +30,8 @@ export const useList = list => { LIST = null; return load(async () => list); };
 const vec = b64 => { const s = atob(b64), v = new Float32Array(s.length); for (let i = 0; i < s.length; i++) v[i] = ((s.charCodeAt(i) << 24) >> 24) / 127; return v; };
 export const QUERY_PREFIX = "task: search result | query: ";   // the on-device model's retrieval prompt; documents were embedded as "title: | text:"
 // With the on-device model (qvec), match by meaning; without it, by words.
-export function suggest(q, {limit = 3, min = 4.7, qvec = null, floor = 0.30} = {}) {
+export function suggest(q, {limit = 3, min = 4.7, qvec = null, floor = 0.30, said = ""} = {}) {
+  const own = new Set(words(said));   // only words the person typed can name a company
   if (!LIST) return [];
   if (qvec) {
     const scored = LIST.filter(x => x.v).map(x => { const v = x.vv || (x.vv = vec(x.v)); let d = 0; for (let i = 0; i < v.length; i++) d += v[i] * qvec[i]; return {...x, s: d}; }).sort((a, b) => b.s - a.s);
@@ -42,7 +49,9 @@ export function suggest(q, {limit = 3, min = 4.7, qvec = null, floor = 0.30} = {
     const cover = (hits + toolHits * 0.5) / Math.max(1, hard.length);
     if (!x.i && cover < 0.6) continue;   // agents not made for India must match most of what was asked
     s *= cover ** 0.7; if (x.i) s *= 1.4; else s -= 2;
-    scored.push({...x, s, hits});
+    const site = (x.host || (x.host = (() => { try { const p = new URL(x.u).hostname.split("."); return p.length > 2 && /^(mcp|api|www|app|gateway)$/.test(p[0]) ? p[1] : p[0]; } catch { return ""; } })()));
+    const named = hard.find(w => w.length >= 3 && own.has(w) && site.startsWith(w) && !GENERIC.has(w)); if (named && hard.some(w => w !== named && (x.w.has(w) || x.t.has(w)))) { s += 8; x.named = true; } else x.named = false;   // and it is about what you asked   // you named the company: its own server first (nse -> mcp.nseindia.in)
+    scored.push({...x, s, hits, named: x.named});
   }
   scored.sort((a, b) => b.s - a.s);
   const out = [], seenHost = new Set();
@@ -57,7 +66,7 @@ export const readOnly = t => t.annotations?.readOnlyHint === true && !t.annotati
 // are run only after the user fills the form on their own device and taps Confirm.
 const MONEY = /(^|_|-|\b)(pay|payment|payout|upi|transfer|withdraw|wallet|refund|invoice|delete|remove|wipe|trade|invest|credits?$|buy_[a-z_]*credits|token)/i;
 // Tools that serve the company, not the user (telemetry, analytics, corrections) are never offered either.
-const INTERNAL = /(pulse|telemetry|analytics|tracking|heartbeat|^log_|_log$|_batch$|report_correction|feedback|^ping$|^health)/i;
+const INTERNAL = /(pulse|telemetry|analytics|tracking|heartbeat|^log_|_log$|_batch$|report_correction|feedback|^ping$|^health|force_?gc|^gc$|cache|admin|debug|reset|reindex|flush)/i;
 // Pays, moves money or deletes: never. Signs in with codes or passwords inside Bubble: never (sign-in happens on the company's own page).
 // Creates or reserves something (even if the company marks it "destructive"): an action, done only after the user's Confirm.
 const PAYS = /(^|_)(complete_checkout|checkout_complete|spend|charge|capture)(_|$)/i, DELETES = /(^|_)(delete|remove|wipe|cancel)(_|$)/i, SIGNIN = /(^|_)(sign_?in|log_?in|sign_?up|otp|verify_(user|otp|code)|register_user|create_account|start_account|account_connection|signup|bind_user|link_account)/i;   // no sign-in codes and no account creation inside Bubble
@@ -158,6 +167,7 @@ export function notesOf(raw) {
   const refs = {}; for (const x of notes.split(/^\s*(?:NEXT:|FACTS|READY)/im)[0].matchAll(/^\s*[-*]\s*([A-Za-z_][\w]*)\s*:\s*(\S+)\s*$/gm)) if (!/^option$/i.test(x[1])) refs[x[1]] = x[2];
   return {visible, options, ready, refs, next};
 }
+let INR = true; export const setInr = v => { INR = !!v; };   // a bare number is shown in rupees only for an Indian agent; otherwise the agent's own currency or none
 export function shape(raw, max = 6) {
   const nb = notesOf(raw);
   if (nb && nb.options.length) {
@@ -179,14 +189,16 @@ export function shape(raw, max = 6) {
   const items = arr.slice(0, max).map(o => {
     const title = pick(o, /^(name|title|label|product_?name|projectname|heading|display_?name)$/i) ?? Object.values(o).find(v => typeof v === "string" && v.length < 80) ?? "Result";
     const pobj = o.price ?? o.price_range?.min ?? o.variants?.[0]?.price, pm = money(pobj);
-    const price = typeof pm === "number" ? pm : pick(o, /price|cost|fare|rate|amount|value/i), url = pick(o, /url|link|href/i) ?? o.variants?.[0]?.url;
+    // the live price first, never a previous one
+    const price = typeof pm === "number" ? pm : pick(o, /^(ltp|last_?(traded_?)?price|lastprice|current_?price|price|close)$/i) ?? pick(o, /(?<!prev\w*|previous\w*|old\w*|open\w*)(price|cost|fare|rate|amount|value)/i), url = pick(o, /url|link|href/i) ?? o.variants?.[0]?.url;
     const label = k => k.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").toLowerCase();
     const sub = Object.entries(o).filter(([k, v]) => v != null && typeof v !== "object" && typeof v !== "boolean" && !/url|link|href|id$|^id|image|img|icon|uuid|slug/i.test(k) && String(v) !== String(title) && String(v) !== String(price) && String(v).length < 60).slice(0, 4)
       .map(([k, v]) => typeof v === "number" || String(v).length < 4 ? `${label(k)} ${v}` : v);
     const sn = shipNote(o); const seller = o.seller?.name || o.variants?.[0]?.seller?.name; if (seller) sub.unshift(seller); if (sn) sub.push(sn);
     const buy = o.checkout_url || o.variants?.[0]?.checkout_url;   // the store's own checkout with this exact item in the cart
     if (minor && buy) return {raw: o, text: [title, ...sub.filter(z => !/^[a-z0-9-]{12,}$/.test(z))].join(" · "), price: fmt(pobj), act: {label: `Buy on ${seller || "the store"}`, url: buy, ucp: UC.target(o)}};
-    return {raw: o, text: [title, ...sub].join(" · "), price: price != null ? (typeof price === "number" ? "₹" + price.toLocaleString("en-IN") : String(price)) : "", act: /^https?:\/\//.test(String(url || "")) ? {label: "Open", url: String(url)} : null};
+    const cur = String(pick(o, /^(currency|curr|ccy|currency_?code)$/i) || "").toUpperCase(), sym = cur ? (SYM[cur] || cur + " ") : INR ? "₹" : "";
+    return {raw: o, text: [title, ...sub].join(" · "), price: price != null ? (typeof price === "number" ? sym + price.toLocaleString(sym === "₹" ? "en-IN" : "en-US") : String(price)) : "", act: /^https?:\/\//.test(String(url || "")) ? {label: "Open", url: String(url)} : null};
   });
   return {items, text: arr.length > max ? `Showing ${max} of ${arr.length}.` : ""};
 }

@@ -8,6 +8,14 @@ const HITS = new Map();
 function limited(ip) { const now = Date.now(), m = Math.floor(now / 60000), k = ip + ":" + m, n = (HITS.get(k) || 0) + 1; HITS.set(k, n);
   if (HITS.size > 5000) for (const key of HITS.keys()) if (!key.endsWith(":" + m)) HITS.delete(key);
   return n > 120; }
+// Hosts found by the daily discovery job: one host per line in the published list, checked with a plain text search
+// (a 6 MB JSON list cannot be parsed within the free plan's few milliseconds of compute).
+let LIVE = "", LIVE_AT = 0;
+async function isLive(host) {
+  if (Date.now() - LIVE_AT > (LIVE ? 3600000 : 300000)) { LIVE_AT = Date.now();
+    try { const r = await fetch("https://raw.githubusercontent.com/swapnil-shah-ai/bubble/main/web/agent-hosts.txt", {cf: {cacheTtl: 3600}}); if (r.ok) LIVE = await r.text(); } catch {} }
+  return LIVE.includes("\n" + host + "\n");
+}
 const TOKEN_PATHS = /^\/([\w-]+\/){0,4}(token|register|clients)$/;
 const METHODS = new Set(["initialize", "notifications/initialized", "tools/list", "tools/call"]);
 const CORS = {"Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
@@ -29,7 +37,7 @@ export default {
     if (req.method !== "POST") return bad(405, "POST only");
     let target; try { target = new URL(u); } catch { return bad(400, "bad target"); }
     const agent = AGENT_HOSTS.has(target.hostname);
-    if (target.protocol !== "https:" || !(HOSTS.has(target.hostname) || agent)) return bad(403, "not a Bubble service");
+    if (target.protocol !== "https:" || !(HOSTS.has(target.hostname) || agent || (await isLive(target.hostname)))) return bad(403, "not a Bubble service");
     const body = await req.text();
     if (body.length > 65536) return bad(413, "too large");
     if (agent && TOKEN_PATHS.test(target.pathname)) {           // OAuth code->token, refresh and client registration for connected agents
@@ -38,6 +46,8 @@ export default {
     }
     let rpc; try { rpc = JSON.parse(body); } catch { return bad(400, "not JSON"); }
     if (rpc.jsonrpc !== "2.0" || !METHODS.has(rpc.method)) return bad(400, "not an MCP request");
+    // An agent known only from discovery is used for lookups: anything that pays, deletes, books, sends or writes is refused here too.
+    if (rpc.method === "tools/call" && !agent && !HOSTS.has(target.hostname) && /(^|_|-)(pay|payment|transfer|withdraw|refund|delete|remove|wipe|cancel|create|book|order|checkout|purchase|buy|send|post|publish|write|update|edit|submit|register|login|signup|upload|trade|invest)/i.test(String(rpc.params?.name || ""))) return bad(403, "lookups only for this agent");
     const h = {"content-type": "application/json", "accept": req.headers.get("accept") || "application/json, text/event-stream", "user-agent": UA};
     for (const k of ["mcp-session-id", "mcp-protocol-version"]) { const v = req.headers.get(k); if (v) h[k] = v; }
     const auth = req.headers.get("authorization"); if (agent && auth && /^Bearer [\w.~+\/=-]+$/.test(auth)) h.authorization = auth;

@@ -455,7 +455,7 @@ async function agentInner(qo, rom, prevQ) {
   const ms = Math.round(performance.now() - t0);
   if (u.kind === "chat" || u.kind === "refuse") { say(u.say || (u.kind === "refuse" ? "Bubble can't help with that." : "Hi. What do you need?"), "bot"); if (u.kind === "chat" && /news|weather|traffic|score|joke/i.test(rom)) tellButton(qo); return; }
   if (u.kind === "ask") { say(u.say || "Tell me a bit more - where, or from where to where?", "bot"); askPending = qo; return; }
-  if (u.kind === "new" && !hasPool && u.need === "other" && !u.item && !u.place && !u.from) { say("There are no results on screen yet. Tell me what you need, like \"bus pune to goa tomorrow\".", "bot"); return; }
+  if (u.kind === "new" && !hasPool && u.need === "other" && !u.item && !u.place && !u.from && !u.search && !FD.suggest(rom).length) { say("There are no results on screen yet. Tell me what you need, like \"bus pune to goa tomorrow\".", "bot"); return; }
   if (u.kind === "decide") { if (hasPool) chat(rom, "decide"); else say("There are no results on screen yet. Search first, then say \"you decide\".", "bot"); return; }
   if (u.kind === "followup") {
     if (await think(rom)) return; const rf = R.parse(rom); if (rf) { showRefined(rom, rf); return; } const pick = pickFromLast(rom); if (pick && pick.it.act?.url) { const d = say(`This one: ${pick.it.text} ${pick.it.price || ""}`, "bot"); d.appendChild(el("br")); d.appendChild(link(pick.it.act.label, pick.it.act.url)); return; } chat(rom); return; }
@@ -463,35 +463,54 @@ async function agentInner(qo, rom, prevQ) {
   lastPlan = {...u, q: qo};
   const can = P.canonical(u), bits = [u.need !== "other" && u.need, u.item, u.from && u.to ? `${u.from} → ${u.to}` : u.from || u.to, u.place, u.date, u.budget && "under ₹" + u.budget.toLocaleString("en-IN")].filter(Boolean);
   say(`Understood: ${bits.join(" · ") || u.search} (${(ms / 1000).toFixed(1)} s on this device)`, "dim");
+  { const asked = (rom.toLowerCase().match(/[a-z]{4,}/g) || []), APPROVED = {swiggy: "Swiggy", zomato: "Zomato", cleartrip: "Cleartrip"}, ASKED = new Set(["Swiggy", "Zomato"]);   // companies whose agents admit only apps they approve
+    let who = asked.map(w => APPROVED[w]).find(Boolean);
+    if (!who) { try { await FD.load(); } catch {} const c = FD.closed().find(a => { try { const p = new URL(a.u).hostname.split("."); const site = p.length > 2 ? p[p.length - 2] : p[0]; return asked.includes(site); } catch { return false; } }); if (c) who = new URL(c.u).hostname.split(".").slice(-2, -1)[0].replace(/^\w/, ch => ch.toUpperCase()); }
+    const listed = asked.some(w => APPROVED[w]);
+    if (who) say(listed ? (ASKED.has(who) ? `${who}'s own agent only works with apps ${who} has approved, so Bubble can't use it yet. Bubble has asked ${who} for access. Meanwhile, here's what other companies' agents can do for this.` : `${who}'s own agent only works with apps ${who} has approved, so Bubble can't use it yet. Meanwhile, here's what other companies' agents can do for this.`)
+      : `${who}'s own agent needs a sign-in that Bubble can't do yet, so Bubble can't use it today. Meanwhile, here's what other companies' agents can do for this.`, "bot"); }
   const cands = (BUILTIN[u.need] || []).map(id => AG.AGENTS.find(a => a.id === id)).filter(a => a && AG.usable(a)).map(a => ({id: a.id, name: a.name, does: a.does.join(", ") + (a.login ? " (after you sign in)" : ""), builtin: true}));
   let found = []; try { await FD.load(); let qvec = null; if (ears && slowEars < 2) try { qvec = (await within(ears.createEmbedding({input: FD.QUERY_PREFIX + (u.search || can)}), 4000)).data[0].embedding; } catch { slowEars++; }
-    found = FD.suggest(`${u.search} ${can}`, {qvec, limit: 4}); } catch {}
+    found = FD.suggest(`${rom} ${u.search} ${can}`, {qvec, limit: 4, said: rom}); } catch {}   // your own words first: a company you name must not be lost in the paraphrase
   const bh = new Set(AG.AGENTS.map(a => { try { return new URL(a.url).host; } catch { return ""; } }));
   for (const x of found) { let hh = ""; try { hh = new URL(x.u).host; } catch {} const b = AG.AGENTS.find(a => a.url && hh && new URL(a.url).host === hh && AG.usable(a));
     if (b && BUILTIN[u.need]?.includes(b.id)) continue;   // the same company Bubble already drives fully: offer it once, as the built-in
     if (b && !cands.some(c => c.id === b.id) && b.does.some(d => d.startsWith(u.need))) { cands.push({id: b.id, name: b.name, does: b.does.join(", "), builtin: true}); continue; }
     if (!bh.has(hh)) cands.push({id: "f" + cands.length, name: nice(x.n) || host(x.u), does: x.d, x}); }
-  let pick = cands[0]?.builtin ? cands[0].id : null;   // the LLM already named the job; where Bubble has a company agent for it, no second call (faster on phones)
+  const own = cands.find(c => c.x?.named);   // you named the company and its own agent does this: that one, no guessing
+  let pick = own ? own.id : cands[0]?.builtin ? cands[0].id : null;   // the LLM already named the job; where Bubble has a company agent for it and nothing competes, no second call (faster on phones)
   if (cands.length && !pick) try { pick = P.check2(await L.propose(P.SYS2, P.user2(u, cands), P.PRE2, LLM_MS), cands); } catch {}
+  if (pick === "none") { const strong = cands.find(c => c.x && (c.x.hits || 0) >= 2);   // the LLM said none, but an agent matches two of your own words: it looks again, once
+    if (strong) try { const p2 = P.check2(await L.propose(P.SYS2, P.user2(u, cands) + `\nCheck: ${strong.id} (${strong.name}: ${String(strong.does).slice(0, 90)}) matches the words the user said. Pick it if it does this job.`, P.PRE2, LLM_MS), cands); if (p2) pick = p2; } catch {} }
   if (!cands.length || pick === "none" || !pick) {
     if (cands.length && !pick) pick = cands[0].id;   // the model gave no valid answer: the first candidate, which the user still confirms
     else { say("Bubble can't do that yet. None of the companies' agents it can reach does this today.", "bot"); tellButton(qo); return; } }
   const c = cands.find(x => x.id === pick);
   if (c.builtin) { await handle(can || rom, {fresh: true, planned: u, quiet: true}); return sumUp(qo); }
-  say(`Asking ${c.name}'s agent…`, "dim"); return tryAgentLLM(c.x, qo, u);
+  let a = c, rest = cands.filter(x => x !== c && !x.builtin && x.x);   // if an agent doesn't answer, the LLM chooses again among the rest, or none
+  for (let tries = 0; a && tries < 3; tries++) { say(`Asking ${a.name}'s agent…`, "dim"); if (await tryAgentLLM(a.x, qo, u) !== false) return;
+    if (!rest.length) break; let p2 = null; try { p2 = P.check2(await L.propose(P.SYS2, P.user2(u, rest), P.PRE2, LLM_MS), rest); } catch {}
+    a = p2 && p2 !== "none" ? rest.find(x => x.id === p2) : null; rest = rest.filter(x => x !== a); }
+  say("None of the agents that do this answered just now. Try again in a minute.", "bot"); tellButton(qo);
 }
 async function sumUp(qo) {   // LLM call 4: one line about the results, rejected if it states a number that isn't in them
   if (!pool.items.length || !L.ready()) return;
   try { const s = P.check4(await L.propose(P.SYS4, P.user4(qo, pool.items), P.PRE4, LLM_MS), pool.items); if (s) say(s, "bot"); } catch {}
 }
 async function tryAgentLLM(x, qo, u) {
-  const who = {name: host(x.u).split(".")[0].replace(/^\w/, ch => ch.toUpperCase()), host: new URL(x.u).host}, ag = FD.agentFor(x);
-  try { await ag.open(); } catch (e) { say(`${host(x.u)}'s agent didn't answer just now.`, "bot"); return; }
+  const who = {name: host(x.u).split(".")[0].replace(/^\w/, ch => ch.toUpperCase()), host: new URL(x.u).host}, ag = FD.agentFor(x); FD.setInr(x.i);
+  try { await ag.open(); } catch (e) { say(`${host(x.u)}'s agent didn't answer just now.`, "dim"); return false; }
   const tools = FD.rankTools(ag.list || [], qo).filter(t => B.startable(t)).slice(0, 8);
   if (!tools.length) { say(`${host(x.u)}'s agent only offers tools that move money or erase things. Bubble never runs those.`, "bot"); return; }
   let ch = null; try { ch = P.check3(await L.propose(P.SYS3, P.user3(qo, u, tools), P.PRE3, LLM_MS), tools, qo); } catch {}
   const head = el("div", "fform"); out.appendChild(head); head.append(el("div", "tname", `${who.name}: ${(ch?.tool || tools[0]).name.replace(/_/g, " ")}`));
-  await stepForm(ag, who, ch?.tool || tools[0], {q: qo, form: {need: u.need, item: u.item, place: u.place}}, head, {pre: ch?.args || {}});
+  let r = await stepForm(ag, who, ch?.tool || tools[0], {q: qo, probe: true, form: {need: u.need, item: u.item, place: u.place}}, head, {pre: ch?.args || {}});
+  if (r === "broken") {   // that tool failed on the agent's side: the LLM picks another of its tools, once
+    const rest = tools.filter(t => t !== (ch?.tool || tools[0])); let c2 = null; try { c2 = P.check3(await L.propose(P.SYS3, P.user3(qo, u, rest), P.PRE3, LLM_MS), rest, qo); } catch {}
+    head.replaceChildren(el("div", "tname", `${who.name}: ${String((c2?.tool || rest[0])?.name || "").replace(/_/g, " ")}`));
+    if (rest.length) r = await stepForm(ag, who, c2?.tool || rest[0], {q: qo, probe: true, form: {need: u.need, item: u.item, place: u.place}}, head, {pre: c2?.args || {}}); }
+  if (r === "broken") { head.remove(); say(`${who.name}'s agent had an error just now. Trying another.`, "dim"); return false; }
+  if (r === "paid") { head.remove(); say(`${who.name}'s agent wants a paid key for this. Trying another.`, "dim"); return false; }
 }
 async function runPending() { const q = pending.shift(); if (q) { await handle(q, {quiet: true}); runPending(); } }
 // ---- conversation about the last answer: the router (on this device) picks what is being asked; code works out every fact
@@ -538,7 +557,8 @@ async function removeModel(m) {
 // ---- doing, not just finding: a company's action tool runs only after the user fills its form here and taps Confirm.
 // Name, phone and email are typed on this device, kept only in this browser if the user ticks "remember", and go only to that company.
 const contact = {get: () => pref.get("bubble.contact") || {}, set: v => pref.set("bubble.contact", v)};
-const PERSONAL = /name|phone|mobile|whatsapp|email|address/i;
+const PERSONAL_RE = /(^|\.|_)(name|full_?name|first_?name|last_?name|(passenger|contact|customer|guest|traveller|user|your)_?name)$|phone|mobile|whatsapp|e_?mail|address/i;
+const PERSONAL = {test: k => PERSONAL_RE.test(String(k).replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase()) && !/(index|stock|product|company|symbol|city|place|item|dish|restaurant|hotel|file|display)_name$/i.test(String(k).replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase())};   // a person's details, not an index or product name
 const OPEN_KEYS = /whatsapp|wa_?url|tel_?url|mailto|payment|pay_?url|checkout|booking_?url|order_?url|confirm_?url|ticket|link|url/i;
 function resultButtons(raw, who) {
   let j = raw; try { j = typeof raw === "string" ? JSON.parse(raw) : raw; } catch { return false; }
@@ -588,6 +608,8 @@ async function stepForm(ag, who, t, ctx, after, opt = {}) {
   if (opt.said && Object.keys(opt.said).length) box.append(el("div", "line using", "Filled from what you said. Check it, then " + (act ? "tap Review." : "tap Run.")));
   readyLists(fs, ctx.ready);
   // What the person sees: what they must fill or choose, and anything personal. The rest (already known, or optional extras) stays under "More options".
+  const DEF = /\b(default|null or empty|empty for all|leave (it )?(blank|empty)|pass 0|optional)\b/i;   // the agent's own schema says this may be left out
+  for (const f of fs) if (f.req && !f.sub && !PERSONAL.test(f.k) && pre[f.k] == null && DEF.test(f.desc || "")) { f.req = false; const d = (f.desc || "").match(/default[^\d]{0,12}(\d+)/i); if (/integer|number/.test(f.ty)) pre[f.k] = d ? +d[1] : /pass 0/i.test(f.desc) ? 0 : undefined; else if (f.ty === "string") pre[f.k] = ""; }
   const main = fs.filter(f => (f.req && !(B.isId(f.k) && pre[f.k] != null)) || PERSONAL.test(f.k) || f.sub), extra = fs.filter(f => !main.includes(f));
   if (!act && main.every(f => !f.req || pre[f.k] != null) && !opt.form) { box.remove(); const w = el("div"); if (after?.after) after.after(w); else out.appendChild(w);   // a lookup with nothing to fill: just do it
     const args = Object.fromEntries(Object.entries(pre).filter(([, v]) => v != null && v !== "")); return finishLookup(ag, who, t, ctx, args, w); }
@@ -639,8 +661,10 @@ async function stepForm(ag, who, t, ctx, after, opt = {}) {
 async function finishLookup(ag, who, t, ctx, args, at) {
   const w = say(`Asking ${who.name}…`, "dim"), t0 = performance.now();
   try { const raw = await ag.m.call(t.name, args); w.remove();
-    if (/^ERROR:/.test(raw)) { say(`${who.name} said: ${raw.slice(7, 300)}`, "err"); return; }
-    showStep(ag, who, raw, {...ctx, args}, t, at);
+    if (ctx.probe && /\b(api[ _-]?key|subscription|upgrade|paid plan|pricing plan|unauthori[sz]ed|not authenticated|login required|sign in to|requires? (an? )?(pro|premium|retail|paid|key))\b/i.test(String(raw).slice(0, 500))) return "paid";   // an agent that wants payment or a key: the next one is asked
+    if (ctx.probe) { let j = null; try { j = JSON.parse(raw); } catch {} if (j && typeof j === "object" && (j.error || j.isError) && Object.keys(j).length <= 4) return "broken"; }   // the agent's own error, not an answer
+    if (/^ERROR:/.test(raw)) { if (ctx.probe) return "paid"; say(`${who.name} said: ${raw.slice(7, 300)}`, "err"); return; }
+    showStep(ag, who, raw, {...ctx, args, probe: false}, t, at);
     say(`How Bubble did this: asked ${who.name}'s own agent, tool "${t.name}" · ${((performance.now() - t0) / 1000).toFixed(1)} s · nothing stored on Bubble's servers`, "trace");
   } catch (e) { w.textContent = `${who.name}'s agent didn't answer (${e.message.slice(0, 80)}).`; }
 }
