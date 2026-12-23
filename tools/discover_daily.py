@@ -71,12 +71,15 @@ def from_github(since):
                 out.setdefault(u, {"n": repo["full_name"], "d": (repo.get("description") or "")[:160], "src": "github"})
         time.sleep(3)
     for q in ['"streamable-http" "https://" mcp', '"mcpServers" "url" "https://"']:   # web addresses written in code and configs
-        try: d = json.loads(get("https://api.github.com/search/code?per_page=100&q=" + urllib.parse.quote(q), {**h, "accept": "application/vnd.github.text-match+json"}))
-        except Exception as e: print("github code:", e, file=sys.stderr); continue
+        d = {}
+        for wait in (0, 30, 60):   # back off and retry when GitHub says too many requests
+            time.sleep(wait)
+            try: d = json.loads(get("https://api.github.com/search/code?per_page=100&q=" + urllib.parse.quote(q), {**h, "accept": "application/vnd.github.text-match+json"})); break
+            except Exception as e: print("github code:", e, file=sys.stderr)
         for it in d.get("items", []):
             for m in it.get("text_matches", []):
                 for u in URL_RE.findall(m.get("fragment", "")): out.setdefault(u, {"n": "", "d": "", "src": "github-code"})
-        time.sleep(7)
+        time.sleep(20)   # code search allows only a few requests a minute
     return out
 
 def from_news():
