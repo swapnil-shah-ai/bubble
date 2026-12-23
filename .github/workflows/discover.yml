@@ -24,6 +24,6 @@ jobs:
         run: |
           git config user.name "bubble-discovery"
           git config user.email "bubble-discovery@users.noreply.github.com"
-          git add web/agents-live.json tools/discover-state.json
+          git add web/agents-live.json web/agent-hosts.txt tools/discover-state.json
           git diff --cached --quiet || git commit -m "Daily agent discovery $(date -u +%F)"
           git push

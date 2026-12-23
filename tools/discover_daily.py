@@ -176,6 +176,8 @@ def main():
     st["fails"] = fails
     out = {"updated": now, "agents": sorted(agents.values(), key=lambda a: a["u"]), "closed": sorted(closed.values(), key=lambda a: a["u"])}
     json.dump(out, open(OUT, "w"), ensure_ascii=False, separators=(",", ":"))
+    hosts = sorted({urllib.parse.urlparse(a["u"]).hostname for a in out["agents"] if urllib.parse.urlparse(a["u"]).hostname})
+    open(os.path.join(ROOT, "web", "agent-hosts.txt"), "w").write("\n" + "\n".join(hosts) + "\n")   # what the relay checks: one host per line, no parsing needed
     st["since"] = now; json.dump(st, open(STATE, "w"))
     print(f"listed {len(out['agents'])} open, {len(out['closed'])} need sign-in; added today {sum(1 for a in agents.values() if a.get('since') == now[:10])}", file=sys.stderr)
 
