@@ -71,7 +71,9 @@ export function timeout() { const ms = +(store.get("bubble.llm.ms." + (tier?.id 
 // a model too slow here: never offered again on this device; the next smaller one is chosen
 export async function stepDown() {
   const t = tier; if (!t) return null; store.set("bubble.llm.cap", t.id); store.set("bubble.llm.on", null);
-  try { await engine?.unload?.(); } catch {} try { engine?.terminate?.(); } catch {} engine = null; tier = null; return choose();
+  try { await engine?.unload?.(); } catch {} try { engine?.terminate?.(); } catch {} engine = null; tier = null;
+  try { const s = (await stored()).find(x => x.tier.id === t.id); if (s) await remove(s); } catch {}   // a model too slow for this device is deleted, never left taking space
+  return choose();
 }
 // one proposal: returns the model's raw text (the harness parses and checks it)
 export async function propose(system, user, prefix, maxMs = 30000) {
