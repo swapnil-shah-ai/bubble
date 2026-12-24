@@ -50,7 +50,9 @@ export async function load(t, onProgress) {
     let phase = 0, last = 0, shown = 0;
     e.onProgress = p => { if (!p || !p.total || !onProgress) return; const f = Math.min(1, p.loaded / p.total);
       if (f < last - 0.15) phase++; last = f; shown = Math.max(shown, phase ? Math.min(0.99, 0.85 + 0.15 * f) : 0.85 * f); onProgress(shown, phase > 0); };
-    await e.init(); const base = location.origin + "/mm/" + t.repo + "/";
+    await e.init(); let path = "/mm2/";   // mm2: a fresh address, past browsers that kept a failed download from /mm/; a model already saved from /mm/ is used from there, never downloaded twice
+    try { const k = await (await caches.open("mentria-models")).keys(); if (t.shards.every(f => k.some(r => r.url.includes("/mm/" + t.repo + "/" + f + "?mentria_seg=meta")))) path = "/mm/"; } catch {}   // /mm/ only for a model fully saved there, not just its small files
+    const base = location.origin + path + t.repo + "/";
     await e.loadModel({modelUrl: base, shards: t.shards, config: M[t.cfg], allowTiedEmbed: true, tokenizerUrl: base, weightUpload: "writeBuffer", ...(t.stream ? {streamingLoad: true} : {})});
     engine = e; tier = t; store.set("bubble.llm.on", t.id); return t;
   } finally { store.set("bubble.llm.busy", null); }
@@ -85,7 +87,7 @@ export async function propose(system, user, prefix, maxMs = 30000) {
 // what's saved on this device, and removing it (the engine keeps models in the browser's "mentria-models" cache)
 export async function stored() {
   try { const c = await caches.open("mentria-models"), keys = await c.keys(), out = [];
-    for (const t of TIERS) { const mine = keys.filter(r => r.url.includes("/mm/" + t.repo + "/")); if (!mine.length) continue;
+    for (const t of TIERS) { const mine = keys.filter(r => (r.url.includes("/mm/" + t.repo + "/") || r.url.includes("/mm2/" + t.repo + "/"))); if (!mine.length) continue;
       let bytes = 0; for (const r of mine) { const res = await c.match(r); bytes += +(res?.headers.get("content-length") || 0); }
       out.push({tier: t, bytes: bytes || t.mb * 1e6, keys: mine}); }
     return out; } catch { return []; }
