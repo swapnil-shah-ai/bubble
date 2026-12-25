@@ -3,16 +3,25 @@
 // If a model ever makes the page reload, Bubble remembers and offers the next smaller one.
 const DIST = "/vendor/mentria-js/";
 export const TIERS = [   // best first; each was scored on Bubble's 37-case exam (see CHANGELOG 1.14.0)
-  {id: "q-4b", repo: "q-4b", shards: ["qwen3.5-4b-q4-tied-00001-of-00002.safetensors", "qwen3.5-4b-q4-tied-00002-of-00002.safetensors"], cfg: "QWEN35_4B_CONFIG", mb: 2800, size: "2.8 GB", gpuMB: 2048, memGB: 8},
-  {id: "b2-4b", repo: "b2-4b", shards: ["bonsai2-4b-q2g128.safetensors"], cfg: "QWEN35_4B_CONFIG", mb: 1100, size: "1.1 GB", gpuMB: 1024, memGB: 6, stream: true},
-  {id: "b2-2b", repo: "b2-2b", shards: ["bonsai2-2b-q2g128.safetensors"], cfg: "QWEN35_2B_CONFIG", mb: 520, size: "520 MB", gpuMB: 512, memGB: 0, stream: true}];
+  {id: "q-4b", repo: "q-4b", shards: ["qwen3.5-4b-q4-tied-00001-of-00002.safetensors", "qwen3.5-4b-q4-tied-00002-of-00002.safetensors"], cfg: "QWEN35_4B_CONFIG", mb: 2800, size: "2.8 GB", gpuMB: 2048, memGB: 8, rel: 3.6},
+  {id: "b2-4b", repo: "b2-4b", shards: ["bonsai2-4b-q2g128.safetensors"], cfg: "QWEN35_4B_CONFIG", mb: 1100, size: "1.1 GB", gpuMB: 1024, memGB: 6, stream: true, rel: 2.1},
+  {id: "b2-2b", repo: "b2-2b", shards: ["bonsai2-2b-q2g128.safetensors"], cfg: "QWEN35_2B_CONFIG", mb: 520, size: "520 MB", gpuMB: 512, memGB: 0, stream: true, rel: 1}];
 export const CPU_TIERS = [
   {id: "cpu-2b", cpu: true, url: "/m/qwen3.5-2b.gguf", mb: 1281, size: "1.3 GB", memGB: 8, name: "Qwen3.5-2B"},
   {id: "cpu-08", cpu: true, url: "/m/qwen3.5-0.8b.gguf", mb: 533, size: "533 MB", memGB: 0, name: "Qwen3.5-0.8B"},
 ];
 const store = {get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} }};
 // what this device can hold: graphics buffer limit + memory hint (when the browser gives one) + any past reload
+// Every device starts on the smallest model: it runs anywhere, downloads in a minute or two, and nobody downloads gigabytes their device can't use.
+// A bigger model is offered only after this device has proved fast (upgradeFor).
 export async function choose() {
+  const t = await best(); if (!t) return null;
+  const cap = store.get("bubble.llm.cap"), gpu = TIERS[TIERS.length - 1], cpu = CPU_TIERS[CPU_TIERS.length - 1];
+  if (!t.cpu && cap !== gpu.id) return gpu;   // too slow even on the graphics chip: the processor model, then nothing (never the same model twice)
+  return cap === cpu.id ? null : cpu;
+}
+// the biggest model this device can hold in memory - an upper bound, not a promise it runs fast
+async function best() {
   let maxMB = 0; if (navigator.gpu) try { const a = await navigator.gpu.requestAdapter(); maxMB = (a?.limits?.maxBufferSize || 0) / 1048576; } catch {}
   if (!maxMB) return chooseCPU();
   const mem = navigator.deviceMemory || 0, cap = store.get("bubble.llm.cap");   // cap: a tier that made the page reload, never offered again
@@ -54,7 +63,9 @@ export async function load(t, onProgress) {
     try { const k = await (await caches.open("mentria-models")).keys(); if (t.shards.every(f => k.some(r => r.url.includes("/mm/" + t.repo + "/" + f + "?mentria_seg=meta")))) path = "/mm/"; } catch {}   // /mm/ only for a model fully saved there, not just its small files
     const base = location.origin + path + t.repo + "/";
     await e.loadModel({modelUrl: base, shards: t.shards, config: M[t.cfg], allowTiedEmbed: true, tokenizerUrl: base, weightUpload: "writeBuffer", ...(t.stream ? {streamingLoad: true} : {})});
-    engine = e; tier = t; store.set("bubble.llm.on", t.id); return t;
+    const old = engine; engine = e; tier = t; store.set("bubble.llm.on", t.id);
+    if (old && old !== e) { try { await old.unload?.(); } catch {} try { old.terminate?.(); } catch {} }   // an upgrade: the small model answered while this one downloaded
+    return t;
   } finally { store.set("bubble.llm.busy", null); }
 }
 // How fast the model really is on this device, measured once after loading with a real reading prompt.
@@ -66,6 +77,17 @@ export async function measure(system) {
     new Promise((_, no) => { timer = setTimeout(() => no(new Error("slow")), 120000); })]); } catch {} finally { clearTimeout(timer); }
   const ms = Math.round(performance.now() - t0); store.set("bubble.llm.ms." + tier.id, String(ms)); return ms;
 }
+// After the smallest model is measured: the biggest model this device can hold whose expected step time stays well inside the limit.
+// rel = how many times slower than Bonsai 2B, measured on one laptop (25 s, 52 s, 89 s a step). Processor-only models get no offer: no speed data for them.
+export const FAST_FACTOR = 0.6;   // offer only when the bigger model should take under 60% of the limit, so a rough estimate can't land on a timeout
+export async function upgradeFor(ms) {
+  if (!ms || !tier || tier.cpu || store.get("bubble.llm.upoff") === tier.id) return null;
+  const top = await best(); if (!top || top.cpu) return null;
+  const cap = store.get("bubble.llm.cap"), capAt = cap ? TIERS.findIndex(t => t.id === cap) : -1, me = TIERS.findIndex(t => t.id === tier.id), from = TIERS.findIndex(t => t.id === top.id);
+  for (let i = Math.max(from, capAt + 1); i < me; i++) if (ms * TIERS[i].rel / (tier.rel || 1) <= SLOW_MS * FAST_FACTOR) return TIERS[i];
+  return null;
+}
+export const declineUpgrade = () => tier && store.set("bubble.llm.upoff", tier.id);
 // time allowed for one call: three times what this device measured, never under 45 s nor over 4 minutes
 export function timeout() { const ms = +(store.get("bubble.llm.ms." + (tier?.id || "")) || 0); return ms ? Math.min(240000, Math.max(45000, 3 * ms)) : 90000; }
 // a model too slow here: never offered again on this device; the next smaller one is chosen

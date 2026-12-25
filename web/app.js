@@ -389,7 +389,7 @@ function blockScreen(why) {
 }
 const why = t => t.cpu ? `${t.name}, ${t.size}. This browser can't use the device's graphics chip, so Bubble's intelligence runs on the processor and replies may take several seconds. We know, and it gets faster as Bubble improves.`
   : t.id === "q-4b" ? `Qwen 3.5 4B, ${t.size} - the most capable model Bubble offers. This device can hold it, so follow-ups and loose wording are understood best.`
-  : t.id === "b2-4b" ? `Bonsai 2 4B, ${t.size} - a stronger model this device can hold.` : `Bonsai 2 2B, ${t.size} - the model that runs smoothly on this phone.`;
+  : t.id === "b2-4b" ? `Bonsai 2 4B, ${t.size} - a stronger model this device can hold.` : `Bonsai 2 2B, ${t.size} - small, quick to download and runs on any recent device. If this device turns out fast, Bubble will offer a smarter model.`;
 function demo() {   // while it downloads: a real job Bubble did, replayed
   const lines = ["> kal pune se goa bus", "Understood: bus · Pune → Goa · tomorrow", "Asked AbhiBus's agent · 24 buses", "> sasta wala, window seat", "Picked: VRL Travels AC sleeper, seat L5 · ₹850", "Review: goes only to AbhiBus → Confirm → seat held, pay on AbhiBus"];
   const box = el("div", "demo"); box.append(el("div", "dim", "While it downloads - a real booking Bubble did:")); out.appendChild(box);
@@ -405,6 +405,13 @@ async function requireBrain() {
   const dev = d.mobile ? "phone" : "device", box = say(`Bubble is an AI agent that thinks on this ${dev}. First it needs its intelligence - a one-time download, kept on this ${dev}, never sent anywhere.\nPicked for this ${dev}: ${why(t)}\nYou can type your first request now; Bubble does it the moment it's ready. Best on Wi-Fi.`, "bot");
   button(box, `Get Bubble's intelligence (${t.size})`, () => { box.querySelector("button")?.remove(); demo(); startBrain(t).then(() => L.ready() && runPending()); });
 }
+// shown once, only after this device proved fast on the small model; the small one keeps answering while the bigger one downloads
+let upgrading = false;
+function offerUpgrade(up) {
+  const d = say(`This device runs Bubble fast. A smarter model (${up.size}) understands follow-ups and loose wording better. Want it? Bubble keeps working while it downloads. Best on Wi-Fi.`, "dim");
+  button(d, `Upgrade (${up.size})`, () => { d.remove(); upgrading = true; startBrain(up).finally(() => { upgrading = false; }); });
+  button(d, "Not now", () => { L.declineUpgrade(); d.remove(); });
+}
 async function startBrain(t, quiet = false) {
   brainBusy = true; const ui = quiet ? null : bubbles(t);
   try { brainPromise = (async () => { await L.load(t, (f, prep) => ui?.set(f, prep));
@@ -412,8 +419,10 @@ async function startBrain(t, quiet = false) {
         ui?.set(0.995, true, "Checking how fast it runs on this device…");
         const ms = await L.measure(P.SYS1);
         if (ms > L.SLOW_MS) { const next = await L.stepDown();
-          if (next) { ui?.done(`That model takes ${Math.round(ms / 1000)} s per step on this device, too slow for Bubble. Switching to a lighter one (${next.size}).`); brainBusy = false; return startBrain(next, quiet); } } } })();
-    await brainPromise; if (L.ready()) ui?.done("Ready. Bubble's intelligence is on this device."); }
+          if (next) { ui?.done(`That model takes ${Math.round(ms / 1000)} s per step on this device, too slow for Bubble. Switching to a lighter one (${next.size}).`); brainBusy = false; await startBrain(next, true); return "switched"; } }
+        else { if (upgrading) for (const s of await L.stored()) if (s.tier.id !== t.id) await L.remove(s);   // the bigger model passed: the small one goes, never two kept
+          const up = await L.upgradeFor(ms); if (up) setTimeout(() => offerUpgrade(up), 0); } } })();
+    const r = await brainPromise; if (r !== "switched" && L.ready()) ui?.done(upgrading ? `Upgraded. Bubble now uses the ${t.size} model on this device.` : "Ready. Bubble's intelligence is on this device."); }
   catch (e) { ui?.fail(/Quota|space|storage/i.test(String(e?.message)) ? "This browser won't save it (private mode or full storage). Bubble needs it to work - try a normal window, or free some space." : "The download stopped. Bubble needs it to work - try again, on Wi-Fi if you can."); const r = say("", "dim"); button(r, "Try again", () => { r.remove(); startBrain(t).then(() => L.ready() && runPending()); }); }
   finally { brainBusy = false; }
 }
